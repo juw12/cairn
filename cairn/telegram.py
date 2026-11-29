@@ -359,7 +359,8 @@ def facts(brain, app: dict | None = None, now: dt.datetime | None = None, load="
         "liveNow": len(live),
         "live": [_short(note["title"]) for note in live[:MAX_LIVE]],
         "liveMore": max(0, len(live) - MAX_LIVE),
-        "week": [{"d": f"{dt.date.fromisoformat(entry['day']):%a}", "m": entry["minutes"]} for entry in week],
+        # A session that ran on past midnight is counted on the day it started: a day is shown as 24 hours at most.
+        "week": [{"d": f"{dt.date.fromisoformat(entry['day']):%a}", "m": min(24 * 60, entry["minutes"])} for entry in week],
     }
     if not app.get("autoSync", True):
         found["sync"] = "switched off in Settings"
