@@ -42,19 +42,29 @@ Tested by `tests/test_worker.py` (runs the module in a real browser against a fa
 
 # cairn-telegram worker
 
-A Telegram bot of your own that reports Cairn's status once a day, and on `/status` in between.
+A Telegram bot of your own that reports Cairn's status from every computer that shares the brain: one
+short report a day, and on `/status` in between.
 
-The bot lives on a Worker, not on the PC, for two reasons: office networks often block Telegram, and
-a PC that is off cannot report that it is off. The desktop app hands its latest status text to the
-Worker (when it changed, and at least once an hour); the Worker sends it at the hour you chose. When
-the PC has been quiet for 2.5 hours, the message starts by saying since when.
+The report is a picture with a few lines under it and buttons. The overview shows each computer (on or
+quiet, processor, memory, its sessions today), the day in four figures and the session time of the last
+seven days. A button opens one computer (load, power, network, the app, the brain's sync, the watcher,
+time at the keyboard by hour) or the day (how the sessions stand, checks, tasks, GitHub Actions minutes,
+what is live). The pressed view takes the place of the one shown, so the chat does not fill up.
+**Refresh** draws it again.
 
-What leaves the PC: the status text only. That is session titles, counts, the brain's sync state and
-the app's health. No note bodies, log lines, file names or paths. It is kept in the Worker's KV store
-(the latest one only) and sent to the one chat you paired. Nothing is sent until you set a bot up.
+The bot lives on a Worker, not on a computer, for two reasons: office networks often block Telegram, and
+a computer that is off cannot report that it is off. Each computer hands its own figures to the Worker
+(when something changed, and at least every half hour); the Worker draws and sends. A computer that has
+not reported for 75 minutes is shown as quiet, with since when: off, asleep or Cairn closed.
+
+What leaves a computer: session titles, counts, times, its load and the state of the app. No note
+bodies, log lines, file names or paths. The Worker's KV store keeps the latest figures of each computer
+only, and sends them to the one chat you paired. Nothing is sent until you set a bot up.
 
 **Live for juw12:** `https://cairn-telegram.juwenmondial.workers.dev` (config in `wrangler.telegram.toml`).
-Redeploy with `npx wrangler deploy -c wrangler.telegram.toml` from this folder.
+Redeploy with `npx wrangler deploy -c wrangler.telegram.toml` from this folder. A Worker put over an
+older one writes the bot's profile and switches the buttons on by itself, at its next hourly run or
+the first status it is handed; `cairn telegram profile` does it at once.
 
 ## Setup (about 10 minutes, free)
 
@@ -63,10 +73,11 @@ Redeploy with `npx wrangler deploy -c wrangler.telegram.toml` from this folder.
    ```
    npx wrangler kv namespace create cairn-telegram      # put the id it prints in wrangler.telegram.toml
    npx wrangler deploy -c wrangler.telegram.toml
-   npx wrangler secret put CAIRN_KEY -c wrangler.telegram.toml    # any long random text; the PC needs the same
+   npx wrangler secret put CAIRN_KEY -c wrangler.telegram.toml    # any long random text; the first computer needs the same
    ```
 
-2. **Tell this PC where it is** (the key is stored encrypted for your Windows user in `~/.cairn/telegram.json`):
+2. **Tell the first computer where it is** (the key is stored encrypted for your Windows user in
+   `~/.cairn/telegram.json`; on a Mac or Linux the file is readable by its owner only):
 
    ```
    cairn telegram setup --worker https://cairn-telegram.<your-subdomain>.workers.dev --key <CAIRN_KEY>
@@ -79,24 +90,61 @@ Redeploy with `npx wrangler deploy -c wrangler.telegram.toml` from this folder.
    ```
 
    Open the `t.me` link it prints and press **Start**. The link pairs that one chat with the bot and
-   works once. The token goes straight to the Worker and is never written on the PC.
+   works once. The token goes straight to the Worker and is never written on a computer. The Worker
+   then writes the bot's profile: what it says about itself, its menu of commands, and the app's icon
+   as its photo (a photo you gave it yourself is kept; its name is left as you chose it).
 
-`cairn telegram show` prints the text without sending anything, `cairn telegram send` sends it now,
-`cairn telegram status` says what is connected, `cairn telegram off` forgets the bot.
+4. **Every other computer** of the same brain:
+
+   ```
+   cairn telegram join --worker https://cairn-telegram.<your-subdomain>.workers.dev
+   ```
+
+   It makes a key of its own and gives the Worker only that key's SHA-256, so `CAIRN_KEY` never has to
+   travel. The bot asks in your chat: *"MacBook Pro 15,4" asks to report here too (code 4F2A). Add it?*
+   Press **Add it** (the code is the one `cairn telegram status` shows on that computer), or run
+   `cairn telegram add "MacBook Pro 15,4"` on the first computer. A computer that was let in can hand
+   over its own status and nothing else.
+
+Where the desktop app is open it hands the status over by itself. Where it is not (a Mac that runs
+Cairn from scripts, a server), have a scheduled task run `cairn telegram push` every few minutes: it
+is quiet, and does nothing until a hand-over is due.
+
+`cairn telegram show` prints this computer's status without sending anything, `cairn telegram send`
+sends the report now, `cairn telegram status` says what is connected and which computers report,
+`cairn telegram remove NAME` takes a computer out, `cairn telegram profile` writes the profile again
+(and replaces the photo), `cairn telegram off` forgets the bot (on a joined computer: only stops that
+computer).
 
 ## What it accepts
 
 | Request | Who | Notes |
 |---|---|---|
-| `PUT /status` | the PC (`Authorization: Bearer CAIRN_KEY`) | `{text, hour, offset}`: the latest status, replacing the one before |
-| `POST /setup` | the PC | `{token, code}`: checks the token with Telegram, points the bot's webhook at `/hook` |
-| `POST /send` | the PC | send the stored status now |
-| `GET /state` | the PC | bot name, paired or not, when the PC last reported. Never the token |
-| `POST /off` | the PC | removes the webhook and deletes the token, the chat and the status |
-| `POST /hook` | Telegram (secret header) | `/start <code>` pairs a chat; `/status` answers the paired chat only |
-| cron, hourly | Cloudflare | sends the day's report once the chosen hour has come |
+| `PUT /status` | a computer (`Authorization: Bearer CAIRN_KEY`, or its own key once let in) | `{machine, short, text, facts, hour, offset}`: its latest figures, replacing the ones before. Without `machine` (a Cairn from before): `{text, hour, offset}`, kept and sent as text as it always was |
+| `POST /join` | a computer that wants in (no key) | `{machine, short, key}`, `key` the SHA-256 of the key it made. Asks the paired chat, three times a day at most; four computers can wait |
+| `POST /computers` | the first computer | `{machine, allow}`: lets a waiting computer in, or takes one out |
+| `POST /setup` | the first computer | `{token, code}`: checks the token with Telegram, points the bot's webhook at `/hook`, writes the profile |
+| `POST /send` | the first computer | send the report now |
+| `POST /profile` | the first computer | write the bot's profile again, photo included |
+| `GET /picture?view=all\|day\|<computer>` | the first computer | the PNG that view would send |
+| `GET /state` | a computer | bot name, paired or not, which computers report and since when, who is waiting. Never the token |
+| `POST /off` | the first computer | removes the webhook and deletes the token, the chat and every status |
+| `POST /hook` | Telegram (secret header) | `/start <code>` pairs a chat; `/status`, `/today`, `/help` and the buttons answer the paired chat only |
+| cron, hourly | Cloudflare | sends the day's report once the chosen hour has come; writes the profile when the Worker carries a newer one |
 | anything else | nobody | 404; a wrong or missing key gets 403 |
 
-Strangers who find the bot get no status: only the paired chat is answered.
+Strangers who find the bot get no status: only the paired chat is answered, and a button pressed
+anywhere else does nothing.
 
-Tested by `tests/test_telegram.py` (runs the module in a real browser against a fake Telegram and a fake KV store).
+## The pictures
+
+No font engine and no image library run on a Worker, and a free one has little processor time. So the
+letters arrive drawn (`cairn-telegram-art.js`, written by `scripts/make_telegram_art.py` from the app's
+own font, Geist) and each picture is a PNG with a palette, put together by hand. Measured on Cloudflare
+with two computers: a picture costs about 12 to 20 ms of processor time, a request without one 1 to 4 ms.
+A request that is cut off for processor time sends nothing, so every report and button press is marked
+first: Telegram's (or the next hour's) second try finds the mark and answers in words with the same
+buttons. A picture Telegram refuses falls back to words in the same request.
+
+Tested by `tests/test_telegram.py` (runs the Worker in a real browser against a fake Telegram and a fake
+KV store, and opens every picture it draws).
