@@ -1,4 +1,4 @@
-"""cairn telegram: the daily status text, handing it to the Worker, and the Worker's bot itself."""
+"""cairn telegram: each computer's figures, handing them to the Worker, and the Worker's bot itself."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cairn import telegram, watch
+from cairn import machine, relay, telegram, watch
 from cairn.brain import Brain
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover
 
 REQUIRE = os.environ.get("CAIRN_REQUIRE_BROWSER") == "1"
 WORKER = Path(__file__).resolve().parents[1] / "worker" / "cairn-telegram.js"
+ART = WORKER.with_name("cairn-telegram-art.js")
 KEY = "k" * 24
 TOKEN = "123456789:" + "A" * 35
 APP = {"version": "1.0.0", "build": "5ba5fd8aaaa", "running": True, "update": "", "autoSync": True,
@@ -50,11 +51,14 @@ class FakeWorker:
         return self.answers.get(path, (200, {"kept": True, "sent": True, "bot": "cairn_status_bot"}))
 
 
+LOAD = {"level": "light", "cpu": 21, "ram": 48, "power": "plugged in 100%", "uptime": "5 h since restart", "why": "", "net": "good", "idle": 1}
+
+
 class StatusTest(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.TemporaryDirectory()
         self.root = tempfile.TemporaryDirectory()
-        self.env = mock.patch.dict(os.environ, {"CAIRN_HOME": self.home.name})
+        self.env = mock.patch.dict(os.environ, {"CAIRN_HOME": self.home.name, "CAIRN_DEVICE": "Laptop"})
         self.env.start()
         self.brain = Brain(self.root.name, None)
         for folder in ("sessions", "tasks", "github-usage", "machines"):
@@ -81,75 +85,154 @@ class StatusTest(unittest.TestCase):
     def write(self, relative, text):
         (self.brain.dir / relative).write_text(text, encoding="utf-8")
 
-    def text(self, **app):
-        return telegram.status_text(self.brain, {**APP, **app}, self.now)
+    def facts(self, load=LOAD, state=None, now=None, **app):
+        return telegram.facts(self.brain, {**APP, **app}, now or self.now, load=load, state=state)
 
-    def test_the_day_and_the_health_are_both_there(self):
-        text = self.text()
-        self.assertIn("Fri 13 Nov", text.splitlines()[0])
-        self.assertIn("2 AI sessions: 1 shipped, 1 still live", text)
+    def text(self, **app):
+        return telegram.text_of(self.facts(**app))
+
+    def test_the_day_and_this_computer_are_both_there(self):
+        found = self.facts()
+        self.assertEqual((found["v"], found["name"], found["short"], found["date"]), (2, "Laptop", "Laptop", "Fri 13 Nov"))
+        self.assertEqual({key: found["today"][key] for key in ("sessions", "shipped", "live", "passed", "failed")},
+                         {"sessions": 2, "shipped": 1, "live": 1, "passed": 1, "failed": 1})
+        self.assertEqual(found["mine"]["sessions"], 2)
+        self.assertEqual((found["liveNow"], found["live"]), (1, ["Add dark mode to the settings page"]))
+        self.assertEqual(found["tasks"], {"todo": 1, "doing": 1})
+        self.assertEqual(found["app"], {"version": "1.0.0", "build": "5ba5fd8", "state": "running"})
+        self.assertEqual(found["phone"], {"on": True, "text": "on, 2 phones paired"})
+        self.assertEqual(found["load"]["cpu"], 21)
+        self.assertEqual([entry["d"] for entry in found["week"]], ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"])
+        text = telegram.text_of(found)
+        self.assertEqual(text.splitlines()[0], "Cairn · Laptop · Fri 13 Nov")
+        self.assertIn("Today: 2 AI sessions (1 shipped, 1 still live)", text)
         self.assertIn("checks: 1 passed, 1 failed", text)
         self.assertIn("Live now: Add dark mode to the settings page", text)
+        self.assertIn("This computer: light load (processor 21%, memory 48%), 2 sessions here today", text)
+        self.assertIn("app 1.0.0 (5ba5fd8) running", text)
+        self.assertIn("phone access on, 2 phones paired", text)
         self.assertIn("Tasks: 1 to do, 1 in progress", text)
-        self.assertIn("Desktop app 1.0.0 (5ba5fd8): running", text)
-        self.assertIn("Phone access: on, 2 phones paired", text)
         self.assertNotIn("Yesterday's work", text)
 
-    def test_only_titles_and_counts_leave_the_pc(self):
-        text = self.text()
-        for private in ("secret log text", "pytest", "private task body", "Ship it", self.root.name):
-            self.assertNotIn(private, text)
+    def test_a_report_is_a_few_lines(self):
+        self.assertLessEqual(len(self.text().splitlines()), 7)
 
-    def test_the_text_does_not_change_with_the_minute(self):
-        self.assertEqual(self.text(), telegram.status_text(self.brain, APP, self.now + dt.timedelta(minutes=7)))
+    def test_only_titles_and_counts_leave_the_computer(self):
+        handed = json.dumps(self.facts()) + self.text()
+        for private in ("secret log text", "pytest", "private task body", "Ship it", self.root.name):
+            self.assertNotIn(private, handed)
+
+    def test_the_minute_and_the_processor_do_not_make_a_new_status(self):
+        first = self.facts()
+        later = self.facts(load={**LOAD, "cpu": 64, "ram": 55, "idle": 9}, now=self.now + dt.timedelta(minutes=7))
+        self.assertEqual(telegram.signature(first), telegram.signature(later))
+        self.assertNotEqual(telegram.signature(first), telegram.signature(self.facts(load={**LOAD, "level": "heavy"})))
         self.assertNotRegex(self.text(), r"\b\d{1,2}:\d{2}\b")  # no clock times: the Worker adds how old it is
 
-    def test_problems_lead_the_message(self):
+    def test_problems_lead_the_text(self):
+        self.assertEqual(self.facts()["alerts"], ["1 check failed in today's sessions"])
         self.assertTrue(self.text().splitlines()[1].startswith("Needs a look: 1 check failed"))
         self.write("sessions/2026-11-13-b.md", session("Fix the GPX import", "shipped", "2026-11-13T07:00", ["- 07:00 start: Fix"]))
         self.assertEqual(self.text().splitlines()[1], "All good.")
-        self.assertIn("an update is waiting for Cairn to restart", self.text(update="restart").splitlines()[1])
-        self.assertIn("the desktop app is not running", self.text(running=False).splitlines()[1])
+        self.assertEqual(self.facts(update="restart")["problems"], ["an update is waiting for Cairn to restart"])
+        self.assertEqual(self.facts(update="restart")["app"]["state"], "restart")
+
+    def test_a_closed_app_is_said_and_is_not_a_problem(self):
+        # A computer can report from a scheduled `cairn telegram push` with the app closed.
+        found = self.facts(running=False)
+        self.assertEqual(found["app"]["state"], "closed")
+        self.assertEqual(found["watcher"], {"ok": None, "text": "off, the app is closed"})
+        self.assertNotIn("phone", found)
+        self.assertEqual(found["problems"], [])
 
     def test_a_stopped_watcher_is_a_problem_but_one_switched_off_is_not(self):
         claim = watch._claim_path(self.brain)
         claim.write_text(json.dumps({"owner": "app:1", "at": self.now.timestamp() - 30}), encoding="utf-8")
-        self.assertIn("Session watcher: running", self.text())
+        self.assertEqual(self.facts()["watcher"], {"ok": True, "text": "running"})
         claim.write_text(json.dumps({"owner": "app:1", "at": self.now.timestamp() - 3600}), encoding="utf-8")
-        self.assertIn("the session watcher stopped", self.text().splitlines()[1])
-        self.assertIn("Session watcher: stopped, last pass 13 Nov", self.text())
-        off = self.text(vibeWatch=False)
-        self.assertIn("Session watcher: switched off in Settings", off)
-        self.assertNotIn("watcher stopped", off.splitlines()[1])
+        stopped = self.facts()
+        self.assertEqual(stopped["problems"], ["the session watcher stopped"])
+        self.assertIn("stopped, last pass 13 Nov", stopped["watcher"]["text"])
+        off = self.facts(vibeWatch=False)
+        self.assertEqual(off["watcher"]["text"], "switched off in Settings")
+        self.assertEqual(off["problems"], [])
 
-    def test_github_minutes_and_pc_load_come_from_the_watcher_notes(self):
+    def test_a_commit_that_waits_for_its_push_is_a_problem_only_after_half_an_hour(self):
+        ahead = {"available": True, "branch": "main", "changes": [], "remote": True, "ahead": 1, "behind": 0}
+        state = {}
+        with mock.patch.object(Brain, "git_status", return_value=ahead):
+            first = self.facts(state=state)
+            self.assertEqual((first["brain"]["text"], first["brain"]["ok"], first["problems"]), ("1 commit not pushed", True, []))
+            late = self.facts(state=state, now=self.now + dt.timedelta(minutes=31))
+            self.assertEqual(late["problems"], ["the brain has work that is not on GitHub yet"])
+        synced = {**ahead, "ahead": 0}
+        with mock.patch.object(Brain, "git_status", return_value=synced):
+            self.assertEqual(self.facts(state=state)["brain"], {"ok": True, "text": "in sync with GitHub"})
+        self.assertNotIn("ahead_since", state)
+
+    def test_github_minutes_come_from_the_watcher_note(self):
         self.write("github-usage/2026-11.md", "---\ntitle: GitHub Actions 2026-11\ntype: note\ngh_used: \"1830\"\n"
                    "gh_limit: \"2000\"\ngh_pct: \"92\"\ngh_level: critical\ngh_resets: 2026-12-01\n---\n")
-        self.write("machines/laptop.md", "---\ntitle: Laptop\ntype: note\nmachine_at: 2026-11-13T09:58\nload: medium\n"
-                   "load_why: CPU 63% busy\n---\n")
-        text = self.text()
-        self.assertIn("GitHub Actions: 1,830 of 2,000 free minutes (92%), starts again 2026-12-01", text)
-        self.assertIn("GitHub Actions minutes are nearly used up", text.splitlines()[1])
-        self.assertIn("PC load: medium (CPU 63% busy)", text)
+        found = self.facts()
+        self.assertEqual(found["github"], {"used": 1830, "limit": 2000, "pct": 92, "resets": "2026-12-01", "level": "critical"})
+        self.assertIn("GitHub Actions minutes are nearly used up", found["alerts"])
+        self.assertIn("GitHub Actions: 1,830 of 2,000 free minutes (92%), starts again 2026-12-01", telegram.text_of(found))
+
+    def test_the_load_is_the_watchers_note_while_fresh_and_read_here_when_not(self):
+        self.write("machines/laptop.md", "---\ntitle: Laptop\ntype: note\nmachine_at: 2026-11-13T09:52\nload: medium\nload_cpu: 63\n"
+                   "load_ram: 70\nload_power: on battery 40%\nmachine_uptime: up 5 h since restart\nload_why: CPU 63% busy\nnet: good\n---\n")
+        reading = {"level": "heavy", "cpu_pct": 97, "ram_pct": 91, "power": "plugged in", "uptime": "up 1 h since restart",
+                   "reasons": ["memory 91% full"], "net": {"level": "slow"}}
+        with mock.patch.object(machine, "snapshot", return_value=reading) as read, \
+                mock.patch.object(telegram.activity, "idle_seconds", return_value=1800.0):
+            fresh = telegram.facts(self.brain, APP, self.now)["load"]
+            self.assertEqual(fresh, {"level": "medium", "cpu": 63, "ram": 70, "power": "on battery 40%", "uptime": "5 h since restart",
+                                     "why": "CPU 63% busy", "net": "good", "idle": 30})
+            read.assert_not_called()
+            old = telegram.facts(self.brain, APP, self.now + dt.timedelta(hours=2))["load"]
+            self.assertEqual((old["level"], old["cpu"], old["ram"], old["uptime"], old["why"], old["net"]),
+                             ("heavy", 97, 91, "1 h since restart", "memory 91% full", "slow"))
+            read.assert_called_once()
+
+    def test_time_at_the_keyboard_comes_from_the_activity_note(self):
+        hours = " ".join(["0"] * 8 + ["30", "45"] + ["0"] * 14)
+        self.write("machines/laptop-activity.md", "---\ntitle: Laptop activity\ntype: note\n---\n\n"
+                   f"- 2026-11-13 | screen 75 | awake 120 | hours {hours}\n- 2026-11-12 | screen 300 | awake 400\n")
+        use = self.facts()["use"]
+        self.assertEqual((use["screen"], use["hours"][8:10], len(use["hours"])), (75, [30, 45], 24))
+
+    def test_another_computers_sessions_are_in_the_day_but_not_this_computers(self):
+        text = session("Work on the other laptop", "live", "2026-11-13T08:00", ["- 08:00 start: x"]).replace("type: session", "type: session\nmachine: Desktop")
+        self.write("sessions/2026-11-13-d.md", text)
+        found = self.facts()
+        self.assertEqual((found["today"]["sessions"], found["mine"]["sessions"], found["liveNow"], found["mine"]["live"]), (3, 2, 2, 1))
 
     def test_a_quiet_day_says_so(self):
-        text = telegram.status_text(self.brain, APP, dt.datetime(2026, 11, 20, 9, 0))
-        self.assertIn("No AI sessions today.", text)
-        self.assertIn("Live now: Add dark mode", text)  # still live from an earlier day
+        found = telegram.facts(self.brain, APP, dt.datetime(2026, 11, 20, 9, 0), load=LOAD)
+        self.assertEqual(found["today"]["sessions"], 0)
+        self.assertIn("Today: no AI sessions.", telegram.text_of(found))
+        self.assertIn("Live now: Add dark mode", telegram.text_of(found))  # still live from an earlier day
+
+    def test_a_button_calls_a_computer_by_a_short_name(self):
+        names = {"ASUS EXPERTBOOK P5405CSA": "ASUS", "MacBook Pro 15,4": "Mac", "iMac 21": "Mac", "Work laptop": "Work", "": "PC"}
+        self.assertEqual({name: telegram.short_name(name) for name in names}, names)
 
 
 class HandOverTest(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.TemporaryDirectory()
         self.root = tempfile.TemporaryDirectory()
-        self.env = mock.patch.dict(os.environ, {"CAIRN_HOME": self.home.name})
+        self.env = mock.patch.dict(os.environ, {"CAIRN_HOME": self.home.name, "CAIRN_DEVICE": "Laptop"})
         self.env.start()
         self.brain = Brain(self.root.name, None)
         self.brain.dir.mkdir(parents=True, exist_ok=True)
         self.app = mock.patch.object(telegram, "app_facts", return_value=dict(APP))
         self.app.start()
+        self.load = mock.patch.object(telegram, "read_load", return_value=dict(LOAD))
+        self.load.start()
 
     def tearDown(self):
+        self.load.stop()
         self.app.stop()
         self.env.stop()
         self.home.cleanup()
@@ -157,12 +240,18 @@ class HandOverTest(unittest.TestCase):
 
     def connect(self):
         telegram.save_worker("https://cairn-telegram.example.workers.dev/", KEY)
+        config = json.loads(telegram.config_path().read_text(encoding="utf-8"))
+        config["bot"] = "cairn_status_bot"
+        telegram.config_path().write_text(json.dumps(config), encoding="utf-8")
 
     def test_nothing_is_sent_before_setup(self):
         worker = FakeWorker()
         self.assertEqual(telegram.push(self.brain, call=worker)["why"], "not set up")
+        telegram.save_worker("https://cairn-telegram.example.workers.dev/", KEY)  # a Worker, but no bot yet
+        self.assertEqual(telegram.push(self.brain, call=worker)["why"], "not set up")
         self.assertEqual(worker.calls, [])
-        self.assertEqual(telegram.status(call=worker), {"worker": "", "bot": "", "hour": 21})
+        telegram.config_path().unlink()
+        self.assertEqual(telegram.status(call=worker), {"worker": "", "bot": "", "hour": 21, "own": False, "code": ""})
 
     def test_save_worker_checks_the_address_and_hides_the_key(self):
         with self.assertRaises(telegram.TelegramError):
@@ -174,9 +263,11 @@ class HandOverTest(unittest.TestCase):
         self.assertEqual(telegram.load_config()["worker"], "https://cairn-telegram.example.workers.dev")
         if os.name == "nt":
             self.assertNotIn(KEY, saved)  # encrypted for this Windows user
+        else:
+            self.assertEqual(telegram.config_path().stat().st_mode & 0o777, 0o600)  # its owner's alone
 
     def test_setup_sends_the_token_to_the_worker_and_never_keeps_it(self):
-        self.connect()
+        telegram.save_worker("https://cairn-telegram.example.workers.dev/", KEY)
         worker = FakeWorker()
         with self.assertRaises(telegram.TelegramError):
             telegram.setup("not-a-token", self.brain, call=worker)
@@ -192,12 +283,12 @@ class HandOverTest(unittest.TestCase):
             self.assertNotIn(TOKEN, path.read_text(encoding="utf-8"))
 
     def test_setup_explains_a_refused_token(self):
-        self.connect()
+        telegram.save_worker("https://cairn-telegram.example.workers.dev/", KEY)
         worker = FakeWorker({"/setup": (400, {"error": "telegram_refused_token"})})
         with self.assertRaisesRegex(telegram.TelegramError, "Telegram doesn't know that token"):
             telegram.setup(TOKEN, self.brain, call=worker)
 
-    def test_push_only_when_changed_and_at_least_hourly(self):
+    def test_push_only_when_changed_and_at_least_every_half_hour(self):
         self.connect()
         worker = FakeWorker()
         start = time.mktime((2026, 11, 13, 10, 0, 0, 0, 0, -1))
@@ -209,13 +300,16 @@ class HandOverTest(unittest.TestCase):
             session("New work", "live", "2026-11-13T10:05", ["- 10:05 start: x"]), encoding="utf-8")
         self.assertTrue(telegram.push(self.brain, now=start + 21 * 60, call=worker)["sent"])  # it changed
         self.assertEqual(telegram.push(self.brain, now=start + 25 * 60, call=worker)["why"], "waiting")
-        self.assertEqual(telegram.push(self.brain, now=start + 50 * 60, call=worker)["why"], "unchanged")
-        self.assertTrue(telegram.push(self.brain, now=start + 85 * 60, call=worker)["sent"])  # the hourly sign of life
+        self.assertEqual(telegram.push(self.brain, now=start + 45 * 60, call=worker)["why"], "unchanged")
+        self.assertTrue(telegram.push(self.brain, now=start + 52 * 60, call=worker)["sent"])  # the half-hourly sign of life
         self.assertEqual(len(worker.calls), 3)
         body = worker.calls[-1][2]
+        self.assertEqual((body["machine"], body["short"], body["facts"]["v"]), ("Laptop", "Laptop", 2))
+        self.assertEqual(body["facts"]["live"], ["New work"])
         self.assertIn("Live now: New work", body["text"])
         self.assertEqual(body["hour"], 21)
         self.assertIsInstance(body["offset"], int)
+        self.assertLess(len(json.dumps(body["facts"])), 8000)  # what the Worker takes from one computer
 
     def test_a_worker_that_is_down_is_tried_again(self):
         self.connect()
@@ -227,6 +321,61 @@ class HandOverTest(unittest.TestCase):
         self.assertIn("Couldn't reach", telegram.push(self.brain, now=start, call=down)["why"])
         self.assertTrue(telegram.push(self.brain, now=start + 1, call=FakeWorker())["sent"])  # nothing was recorded as sent
 
+    def test_a_second_computer_joins_with_a_key_of_its_own_and_waits_to_be_let_in(self):
+        joined = telegram.join("https://cairn-telegram.example.workers.dev/")
+        self.assertTrue(joined["new"])
+        config = telegram.load_config()
+        own_key = relay.open_token(config["key"])
+        self.assertTrue(config["own"])
+        self.assertGreaterEqual(len(own_key), 40)
+        self.assertFalse(telegram.join("https://cairn-telegram.example.workers.dev")["new"])  # again: the same key
+        self.assertEqual(relay.open_token(telegram.load_config()["key"]), own_key)
+
+        start = time.mktime((2026, 11, 13, 10, 0, 0, 0, 0, -1))
+        closed = FakeWorker({"/status": (403, {"error": "forbidden"}), "/state": (403, {"error": "forbidden"}),
+                             "/join": (200, {"waiting": True, "code": "4F2A"})})
+        asked = telegram.push(self.brain, now=start, call=closed)
+        self.assertEqual((asked["sent"], asked["waiting"], asked["code"]), (False, True, "4F2A"))
+        self.assertIn('cairn telegram add "Laptop"', asked["why"])
+        method, path, body = closed.calls[-1]
+        self.assertEqual((method, path), ("POST", "/join"))
+        self.assertEqual(body, {"machine": "Laptop", "short": "Laptop", "key": hashlib.sha256(own_key.encode()).hexdigest()})
+        self.assertNotIn(own_key, json.dumps(closed.calls))  # the key itself never leaves
+        self.assertEqual(telegram.push(self.brain, now=start + 5 * 60, call=closed)["why"], "waiting")  # it does not nag
+        self.assertEqual(len(closed.calls), 2)
+        waiting = telegram.status(call=closed)
+        self.assertEqual((waiting["own"], waiting["code"], waiting["let_in"]), (True, "4F2A", False))
+
+        open_now = FakeWorker()
+        self.assertTrue(telegram.push(self.brain, now=start + 11 * 60, call=open_now)["sent"])
+        self.assertEqual(open_now.calls[0][:2], ("PUT", "/status"))
+
+    def test_a_worker_from_before_several_computers_is_explained(self):
+        telegram.join("https://cairn-telegram.example.workers.dev")
+        old = FakeWorker({"/status": (403, {"error": "forbidden"}), "/join": (403, {"error": "forbidden"})})
+        self.assertIn("deploy worker/cairn-telegram.js again", telegram.push(self.brain, force=True, call=old)["why"])
+
+    def test_the_first_computer_lets_another_in_or_takes_it_out(self):
+        self.connect()
+        worker = FakeWorker({"/computers": (200, {"added": "MacBook Pro 15,4"})})
+        self.assertEqual(telegram.let_in("mac", call=worker), {"added": "MacBook Pro 15,4"})
+        self.assertEqual(worker.calls[-1], ("POST", "/computers", {"machine": "mac", "allow": True}))
+        telegram.let_in("mac", allow=False, call=worker)
+        self.assertEqual(worker.calls[-1][2], {"machine": "mac", "allow": False})
+        nobody = FakeWorker({"/computers": (404, {"error": "nothing_waiting"})})
+        with self.assertRaisesRegex(telegram.TelegramError, "is waiting"):
+            telegram.let_in("mac", call=nobody)
+        telegram.join("https://other-worker.example.workers.dev")  # a joined computer holds no key for this
+        with self.assertRaisesRegex(telegram.TelegramError, "button in the bot's chat"):
+            telegram.let_in("mac", call=worker)
+
+    def test_the_profile_is_written_again_on_request(self):
+        self.connect()
+        worker = FakeWorker({"/profile": (200, {"written": True, "done": {"about": True, "photo": "kept"}})})
+        self.assertEqual(telegram.profile(call=worker), {"about": True, "photo": "kept"})
+        with self.assertRaisesRegex(telegram.TelegramError, "deploy worker/cairn-telegram.js again"):
+            telegram.profile(call=FakeWorker({"/profile": (404, {"error": "not_found"})}))
+
     def test_send_now_says_when_no_chat_is_paired(self):
         self.connect()
         worker = FakeWorker({"/send": (409, {"sent": False, "why": "not_paired"})})
@@ -236,7 +385,7 @@ class HandOverTest(unittest.TestCase):
         self.assertEqual([call[1] for call in worker.calls], ["/status", "/send"])
 
     def test_off_forgets_the_bot_but_keeps_the_worker(self):
-        self.connect()
+        telegram.save_worker("https://cairn-telegram.example.workers.dev/", KEY)
         worker = FakeWorker()
         telegram.setup(TOKEN, self.brain, call=worker)
         self.assertTrue(telegram.off(call=worker))
@@ -245,10 +394,19 @@ class HandOverTest(unittest.TestCase):
         self.assertTrue(telegram.load_config()["worker"])
         self.assertFalse(telegram.off(call=worker))
 
+    def test_off_on_a_joined_computer_stops_that_computer_only(self):
+        telegram.join("https://cairn-telegram.example.workers.dev")
+        worker = FakeWorker()
+        self.assertTrue(telegram.off(call=worker))
+        self.assertEqual(worker.calls, [])  # the bot and the other computers go on
+        self.assertEqual(telegram.load_config(), {})
+        self.assertEqual(telegram.push(self.brain, call=worker)["why"], "not set up")
+
 
 HARNESS = """
 async ([source, steps, key]) => {
-  const mod = await import("data:text/javascript;base64," + source);
+  const address = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+  const mod = await import(address);
   const kept = new Map();
   const env = {
     CAIRN_KEY: key,
@@ -263,10 +421,29 @@ async ([source, steps, key]) => {
     const sent = [];
     const fakeFetch = async (url, init) => {
       const method = url.split("/").pop();
-      sent.push({ url, method, body: JSON.parse(init.body) });
-      const refused = step.refuse === method;
-      return new Response(JSON.stringify(refused ? { ok: false } : { ok: true, result: { username: "cairn_status_bot" } }));
+      let body = {};
+      if (init.body instanceof FormData) {
+        for (const [name, value] of init.body.entries()) {
+          if (typeof value === "string") {
+            try { body[name] = JSON.parse(value); } catch { body[name] = value; }
+          } else {
+            const bytes = new Uint8Array(await value.arrayBuffer());
+            body[name] = { file: value.name, type: value.type, size: bytes.length, head: Array.from(bytes.slice(0, 4)) };
+          }
+        }
+      } else {
+        body = JSON.parse(init.body);
+      }
+      sent.push({ url, method, body });
+      const refused = [].concat(step.refuse || []).includes(method);
+      const result = { username: "cairn_status_bot", id: 77, url: "https://cairn-telegram.example.workers.dev/hook", total_count: step.photos || 0 };
+      return new Response(JSON.stringify(refused ? { ok: false, description: step.description || "" } : { ok: true, result }));
     };
+    if (step.forget) {
+      kept.delete(step.forget);
+      results.push({});
+      continue;
+    }
     if (step.daily) {
       results.push({ result: await mod.daily(env, fakeFetch, step.now), sent });
       continue;
@@ -277,6 +454,13 @@ async ([source, steps, key]) => {
       body: step.body === undefined ? undefined : JSON.stringify(step.body),
     });
     const response = await mod.handle(request, step.unset ? {} : env, fakeFetch, step.now);
+    if ((response.headers.get("Content-Type") || "").startsWith("image/png")) {
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const view = new DataView(bytes.buffer);
+      const shown = await createImageBitmap(new Blob([bytes], { type: "image/png" }));  // a browser can open it
+      results.push({ status: response.status, png: { size: bytes.length, head: Array.from(bytes.slice(0, 4)), width: view.getUint32(16), height: view.getUint32(20), opened: [shown.width, shown.height] }, sent });
+      continue;
+    }
     results.push({ status: response.status, body: await response.json(), sent });
   }
   return { results, kept: Object.fromEntries(kept) };
@@ -288,16 +472,71 @@ HOOK = {"X-Telegram-Bot-Api-Secret-Token": hashlib.sha256((KEY + ":hook").encode
 CODE = "pair-code-1234"
 T0 = 1_794_571_200_000  # 2026-11-13T12:00Z
 HOUR = 3_600_000
-WIB = 7 * 60  # the PC's clock is UTC+7
+MINUTE = 60_000
+WIB = 7 * 60  # the computers' clocks are UTC+7
+
+MAC_KEY = "the-macbook-makes-a-key-of-its-own-0123456789"
+MAC_AUTH = {"Authorization": "Bearer " + MAC_KEY}
+MAC_MARK = hashlib.sha256(MAC_KEY.encode()).hexdigest()
+MAC_CODE = MAC_MARK[:4].upper()
+ASUS_ID = "asus-expertbook-p5405csa"
+MAC_ID = "macbook-pro-15-4"
 
 
-def message(chat, text):
-    return {"method": "POST", "path": "/hook", "headers": HOOK, "body": {"message": {"chat": {"id": chat}, "text": text}}, "now": T0}
+def message(chat, text, now=T0):
+    return {"method": "POST", "path": "/hook", "headers": HOOK, "body": {"message": {"chat": {"id": chat}, "text": text}}, "now": now}
+
+
+def button(chat, data, now=T0, photo=True, message_id=9):
+    under = {"message_id": message_id, "chat": {"id": chat}}
+    if photo:
+        under["photo"] = [{"file_id": "x"}]
+    return {"method": "POST", "path": "/hook", "headers": HOOK, "body": {"callback_query": {"id": "q1", "data": data, "message": under}}, "now": now}
+
+
+def figures(name, short, **over):
+    """What one computer hands over, as cairn/telegram.py makes it."""
+    found = {
+        "v": 2, "name": name, "short": short, "day": "2026-11-13", "date": "Fri 13 Nov",
+        "app": {"version": "1.0.0", "build": "5ba5fd8", "state": "running"},
+        "brain": {"ok": True, "text": "in sync with GitHub"},
+        "watcher": {"ok": True, "text": "running"},
+        "phone": {"on": True, "text": "on, 2 phones paired"},
+        "load": {"level": "light", "cpu": 45, "ram": 40, "power": "plugged in 100%", "uptime": "38 h since restart", "net": "good", "idle": 2, "why": ""},
+        "mine": {"sessions": 3, "live": 1, "minutes": 140},
+        "today": {"sessions": 5, "shipped": 2, "partial": 1, "dropped": 0, "done": 1, "live": 1, "minutes": 167, "passed": 12, "failed": 0},
+        "liveNow": 2, "live": ["Add dark mode <to> the settings page", "Fix the GPX import"], "liveMore": 0,
+        "tasks": {"todo": 17, "doing": 1},
+        "week": [{"d": day, "m": 60 * at} for at, day in enumerate(["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"])],
+        "github": {"used": 42, "limit": 2000, "pct": 2, "resets": "2026-12-01", "level": "ok"},
+        "use": {"screen": 164, "hours": [0] * 8 + [29, 32, 10, 16, 35] + [0] * 11},
+        "problems": [], "alerts": [],
+    }
+    found.update(over)
+    return {key: value for key, value in found.items() if value is not None}  # None: this computer does not have it
+
+
+def hand_over(name, short, headers=AUTH, now=T0, **over):
+    return {"method": "PUT", "path": "/status", "headers": headers, "now": now,
+            "body": {"machine": name, "short": short, "text": f"Cairn · {name}", "facts": figures(name, short, **over), "hour": 21, "offset": WIB}}
 
 
 SETUP = {"method": "POST", "path": "/setup", "headers": AUTH, "body": {"token": TOKEN, "code": CODE}, "now": T0}
-STATUS = {"method": "PUT", "path": "/status", "headers": AUTH, "body": {"text": "All good.", "hour": 21, "offset": WIB}, "now": T0}
+STATUS = {"method": "PUT", "path": "/status", "headers": AUTH, "body": {"text": "All good.", "hour": 21, "offset": WIB}, "now": T0}  # a Cairn from before
 PAIR = message(42, "/start " + CODE)
+ASUS = hand_over("ASUS EXPERTBOOK P5405CSA", "ASUS")
+MAC = hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, mine={"sessions": 2, "live": 1, "minutes": 61},
+                app={"version": "1.0.0", "build": "5ba5fd8", "state": "closed"}, watcher={"ok": None, "text": "off, the app is closed"},
+                phone=None, use=None)
+JOIN = {"method": "POST", "path": "/join", "body": {"machine": "MacBook Pro 15,4", "short": "Mac", "key": MAC_MARK}, "now": T0}
+LET_IN = button(42, f"j:{MAC_CODE}:{MAC_ID}", photo=False)
+TWO = [SETUP, ASUS, PAIR, JOIN, LET_IN, MAC]  # a bot, a paired chat and two computers that report
+PROFILE_CALLS = ["getWebhookInfo", "setWebhook", "setMyCommands", "setMyShortDescription", "setMyDescription",
+                 "setChatMenuButton", "getMe", "getUserProfilePhotos", "setMyProfilePhoto"]
+
+
+def labels(markup):
+    return [[key["text"] for key in row] for row in markup["inline_keyboard"]]
 
 
 @unittest.skipIf(sync_playwright is None and not REQUIRE, "playwright not installed")
@@ -309,7 +548,13 @@ class WorkerTest(unittest.TestCase):
         cls.browser = launch_browser(cls.pw)
         cls.page = cls.browser.new_page()
         cls.page.goto(base + "manifest.webmanifest")
-        cls.source = base64.b64encode(WORKER.read_bytes()).decode("ascii")
+        # The Worker is two files (its code, and the letters and photo it draws with); a browser test
+        # has no bundler, so the second is put in front of the first as one module.
+        art = ART.read_text(encoding="utf-8").replace("export const ", "const ")
+        code = WORKER.read_text(encoding="utf-8")
+        line = 'import { FACES, COVERAGE, PHOTO } from "./cairn-telegram-art.js";'
+        assert line in code
+        cls.source = art + code.replace(line, "")
 
     @classmethod
     def tearDownClass(cls):
@@ -321,29 +566,67 @@ class WorkerTest(unittest.TestCase):
     def run_steps(self, steps):
         return self.page.evaluate(HARNESS, [self.source, steps, KEY])
 
-    def test_everything_but_the_hook_needs_the_key(self):
+    def test_everything_but_the_hook_and_asking_in_needs_a_key(self):
         out = self.run_steps([
             {"method": "GET", "path": "/"},
             {"method": "GET", "path": "/state"},
             {"method": "PUT", "path": "/status", "headers": {"Authorization": "Bearer wrong"}, "body": {"text": "x"}},
             {"method": "POST", "path": "/setup", "body": {"token": TOKEN, "code": CODE}},
             {"method": "POST", "path": "/hook", "body": {"message": {"chat": {"id": 1}, "text": "/status"}}},
+            {"method": "GET", "path": "/picture"},
+            {"method": "POST", "path": "/computers", "body": {"machine": "x"}},
+            {"method": "POST", "path": "/profile"},
             {"method": "GET", "path": "/state", "headers": AUTH, "unset": True},
             {"method": "GET", "path": "/nothing", "headers": AUTH},
         ])["results"]
-        self.assertEqual([r["status"] for r in out], [200, 403, 403, 403, 403, 500, 404])
+        self.assertEqual([r["status"] for r in out], [200, 403, 403, 403, 403, 403, 403, 403, 500, 404])
         self.assertEqual(sum(len(r["sent"]) for r in out), 0)
 
-    def test_setup_points_telegram_at_the_hook_and_keeps_the_token_to_itself(self):
+    def test_setup_points_telegram_at_the_hook_writes_the_profile_and_keeps_the_token_to_itself(self):
         out = self.run_steps([SETUP, {"method": "GET", "path": "/state", "headers": AUTH}])
         setup, state = out["results"]
         self.assertEqual(setup["body"], {"bot": "cairn_status_bot"})
-        self.assertEqual([call["method"] for call in setup["sent"]], ["getMe", "setWebhook", "setMyCommands"])
+        self.assertEqual([call["method"] for call in setup["sent"]], ["getMe", "setWebhook", *PROFILE_CALLS])
         hook = setup["sent"][1]["body"]
         self.assertEqual(hook["url"], "https://cairn-telegram.example.workers.dev/hook")
         self.assertEqual(hook["secret_token"], HOOK["X-Telegram-Bot-Api-Secret-Token"])
-        self.assertEqual(state["body"], {"bot": "cairn_status_bot", "paired": False, "waiting": True, "at": None, "hour": 21, "sent": ""})
+        self.assertEqual(hook["allowed_updates"], ["message", "callback_query"])  # button presses come as callback queries
+        self.assertEqual(state["body"], {"bot": "cairn_status_bot", "paired": False, "waiting": True, "at": None, "hour": 21,
+                                         "sent": "", "computers": [], "asking": [], "profile": 1})
         self.assertNotIn(TOKEN, json.dumps(state["body"]))
+
+    def test_the_profile_says_what_the_bot_does_and_gives_it_the_apps_icon(self):
+        setup = self.run_steps([SETUP])["results"][0]
+        by_method = {call["method"]: call["body"] for call in setup["sent"][2:]}
+        self.assertEqual([entry["command"] for entry in by_method["setMyCommands"]["commands"]], ["status", "today", "help"])
+        self.assertLessEqual(len(by_method["setMyShortDescription"]["short_description"]), 120)  # Telegram's limits
+        self.assertLessEqual(len(by_method["setMyDescription"]["description"]), 512)
+        self.assertIn("/status", by_method["setMyDescription"]["description"])
+        self.assertEqual(by_method["setChatMenuButton"]["menu_button"], {"type": "commands"})
+        photo = by_method["setMyProfilePhoto"]
+        self.assertEqual(photo["photo"], {"type": "static", "photo": "attach://file"})
+        self.assertEqual((photo["file"]["type"], photo["file"]["head"][:3]), ("image/jpeg", [0xFF, 0xD8, 0xFF]))
+        self.assertGreater(photo["file"]["size"], 5000)
+        self.assertNotIn("setMyName", by_method)  # the name stays as its owner chose it
+
+    def test_a_photo_that_is_there_is_kept_unless_the_profile_is_asked_for_again(self):
+        out = self.run_steps([{**SETUP, "photos": 1}, {"method": "POST", "path": "/profile", "headers": AUTH, "photos": 1, "now": T0}])
+        setup, again = out["results"]
+        self.assertNotIn("setMyProfilePhoto", [call["method"] for call in setup["sent"]])
+        self.assertEqual(json.loads(out["kept"]["profile"])["done"]["photo"], True)
+        self.assertEqual([call["method"] for call in again["sent"]], PROFILE_CALLS)
+        self.assertEqual(again["body"]["done"], {"buttons": True, "commands": True, "about": True, "description": True, "menu": True, "photo": True})
+
+    def test_a_worker_put_over_an_older_one_writes_the_profile_by_itself_once(self):
+        # The older Worker left a bot and a chat but no profile: the hourly run (or the first status) writes it.
+        out = self.run_steps([SETUP, STATUS, PAIR, {"forget": "profile"},
+                              {"daily": True, "now": T0 + HOUR}, {"daily": True, "now": T0 + HOUR + MINUTE}, STATUS])
+        first, second, status = out["results"][4:]
+        self.assertEqual([call["method"] for call in first["sent"]], PROFILE_CALLS)
+        self.assertEqual(first["sent"][1]["body"]["url"], "https://cairn-telegram.example.workers.dev/hook")  # the address it had
+        self.assertEqual(first["sent"][1]["body"]["allowed_updates"], ["message", "callback_query"])
+        self.assertNotIn("drop_pending_updates", first["sent"][1]["body"])
+        self.assertEqual((second["sent"], status["sent"]), ([], []))
 
     def test_setup_refuses_bad_input_and_tokens_telegram_does_not_know(self):
         out = self.run_steps([
@@ -368,55 +651,250 @@ class WorkerTest(unittest.TestCase):
         self.assertNotIn("pair", out["kept"])  # the code works once
         self.assertNotIn("All good.", json.dumps(replay["sent"]))
 
-    def test_status_command_answers_the_paired_chat(self):
-        out = self.run_steps([SETUP, STATUS, PAIR, message(42, "/status"), message(42, "hello")])
-        asked, other = out["results"][3:]
+    def test_a_cairn_from_before_is_still_reported_as_it_was(self):
+        out = self.run_steps([SETUP, STATUS, PAIR, message(42, "/status"), message(42, "hello"),
+                              {"daily": True, "now": T0 + 2 * HOUR}, {"daily": True, "now": T0 + 26 * HOUR}])
+        asked, other, due, next_day = out["results"][3:]
         self.assertEqual(asked["sent"][0]["body"]["text"], "All good.\n\nAs of 19:00.")
         self.assertIn("Send /status", other["sent"][0]["body"]["text"])
+        self.assertEqual(due["sent"][0]["body"]["text"], "All good.\n\nAs of 19:00.")
+        self.assertTrue(next_day["sent"][0]["body"]["text"].startswith("Cairn has been quiet since 2026-11-13 19:00 (26 h ago)"))
+
+    def test_a_named_status_takes_the_place_of_the_old_one(self):
+        out = self.run_steps([SETUP, STATUS, ASUS, {"method": "GET", "path": "/state", "headers": AUTH}])
+        self.assertNotIn("status", out["kept"])
+        self.assertEqual(out["results"][3]["body"]["computers"], [{"name": "ASUS EXPERTBOOK P5405CSA", "short": "ASUS", "key": True, "at": T0}])
+        self.assertEqual(json.loads(out["kept"]["pc:" + ASUS_ID])["facts"]["today"]["sessions"], 5)
+
+    def test_a_second_computer_is_let_in_from_the_chat_and_only_then_reports(self):
+        out = self.run_steps([SETUP, ASUS, PAIR, MAC, JOIN, MAC, JOIN, LET_IN, MAC, JOIN,
+                              {"method": "GET", "path": "/state", "headers": MAC_AUTH}])
+        early, asked, still, again, pressed, reports, joined, state = out["results"][3:]
+        self.assertEqual((early["status"], still["status"]), (403, 403))  # nobody let it in yet
+        self.assertEqual(asked["body"], {"waiting": True, "code": MAC_CODE})
+        ask = asked["sent"][0]["body"]
+        self.assertEqual(ask["chat_id"], 42)
+        self.assertIn(f'"MacBook Pro 15,4" asks to report here too (code {MAC_CODE}', ask["text"])
+        self.assertEqual(labels(ask["reply_markup"]), [["Add it", "No"]])
+        self.assertEqual(ask["reply_markup"]["inline_keyboard"][0][0]["callback_data"], f"j:{MAC_CODE}:{MAC_ID}")
+        self.assertEqual((again["body"], again["sent"]), ({"waiting": True, "code": MAC_CODE}, []))  # asked once, not at every try
+        self.assertEqual([call["method"] for call in pressed["sent"]], ["answerCallbackQuery", "editMessageText"])
+        self.assertIn('"MacBook Pro 15,4" reports here from now on', pressed["sent"][1]["body"]["text"])
+        self.assertEqual((reports["status"], reports["body"]), (200, {"kept": True, "computers": 2}))
+        self.assertEqual(joined["body"], {"joined": True})
+        self.assertEqual([entry["short"] for entry in state["body"]["computers"]], ["ASUS", "Mac"])
+        self.assertEqual(state["body"]["computers"][1]["key"], False)
+        kept = json.loads(out["kept"]["computers"])[MAC_ID]
+        self.assertEqual(kept["key"], MAC_MARK)  # the digest of its key, never the key
+        self.assertNotIn(MAC_KEY, json.dumps(out["kept"]))
+        self.assertEqual(json.loads(out["kept"]["waiting"]), {})
+
+    def test_no_in_the_chat_or_a_wrong_code_lets_nobody_in(self):
+        out = self.run_steps([SETUP, ASUS, PAIR, JOIN, button(42, f"j:0000:{MAC_ID}", photo=False), button(666, f"j:{MAC_CODE}:{MAC_ID}", photo=False),
+                              button(42, f"n:{MAC_CODE}:{MAC_ID}", photo=False), MAC])
+        wrong, stranger, refused, after = out["results"][4:]
+        self.assertIn("no longer waiting", wrong["sent"][1]["body"]["text"])
+        self.assertEqual(stranger["sent"], [])
+        self.assertIn("was not added", refused["sent"][1]["body"]["text"])
+        self.assertEqual(after["status"], 403)
+        self.assertEqual(list(json.loads(out["kept"]["computers"])), [ASUS_ID])
+
+    def test_the_computer_with_the_key_can_let_one_in_and_take_one_out(self):
+        computers = lambda body: {"method": "POST", "path": "/computers", "headers": AUTH, "body": body, "now": T0}  # noqa: E731
+        out = self.run_steps([SETUP, ASUS, PAIR, computers({"machine": "mac"}), JOIN, computers({"machine": "mac"}), MAC,
+                              computers({"machine": "Mac", "allow": False}), MAC])
+        nothing, _, added, reports, removed, after = out["results"][3:]
+        self.assertEqual((nothing["status"], nothing["body"]), (404, {"error": "nothing_waiting"}))
+        self.assertEqual(added["body"], {"added": "MacBook Pro 15,4"})
+        self.assertEqual(reports["status"], 200)
+        self.assertEqual(removed["body"], {"removed": MAC_ID})
+        self.assertEqual(after["status"], 403)
+        self.assertNotIn("pc:" + MAC_ID, out["kept"])
+
+    def test_a_computer_that_was_let_in_can_only_hand_over_its_own_status(self):
+        posing = {**MAC, "body": {**MAC["body"], "machine": "ASUS EXPERTBOOK P5405CSA"}}
+        out = self.run_steps([*TWO, posing, {"method": "POST", "path": "/send", "headers": MAC_AUTH}, {"method": "POST", "path": "/off", "headers": MAC_AUTH},
+                              {"method": "POST", "path": "/computers", "headers": MAC_AUTH, "body": {"machine": "asus", "allow": False}},
+                              {"method": "POST", "path": "/setup", "headers": MAC_AUTH, "body": {"token": TOKEN, "code": CODE}},
+                              {"method": "GET", "path": "/picture", "headers": MAC_AUTH}])
+        posed, *refused = out["results"][len(TWO):]
+        self.assertEqual(posed["status"], 200)
+        self.assertEqual(json.loads(out["kept"]["pc:" + ASUS_ID])["facts"]["name"], "ASUS EXPERTBOOK P5405CSA")  # untouched
+        self.assertEqual(json.loads(out["kept"]["pc:" + MAC_ID])["facts"]["mine"]["sessions"], 2)
+        self.assertEqual([r["status"] for r in refused], [403, 403, 403, 403, 403])
+        self.assertEqual(sum(len(r["sent"]) for r in refused), 0)
+
+    def test_asking_in_cannot_be_used_to_fill_the_chat(self):
+        ask = lambda at: {**JOIN, "body": {"machine": f"Stranger {at}", "key": hashlib.sha256(str(at).encode()).hexdigest()}, "now": T0 + at * MINUTE}  # noqa: E731
+        out = self.run_steps([SETUP, ASUS, {**JOIN}, PAIR, *[ask(at) for at in range(8)], {**JOIN, "body": {"machine": "x", "key": "not-a-digest"}},
+                              {"method": "GET", "path": "/state", "headers": AUTH}])
+        unpaired, *asked = out["results"][2:]
+        self.assertEqual((unpaired["status"], unpaired["body"], unpaired["sent"]), (409, {"error": "no_bot"}, []))
+        self.assertEqual(sum(len(r["sent"]) for r in asked[1:9]), 3)  # three questions a day at most
+        self.assertEqual(asked[9]["status"], 400)
+        self.assertEqual(len(out["results"][-1]["body"]["asking"]), 4)  # and four kept waiting
+        self.assertEqual(list(json.loads(out["kept"]["computers"])), [ASUS_ID])
+
+    def test_the_report_is_a_picture_a_few_lines_and_buttons(self):
+        out = self.run_steps([*TWO, message(42, "/status", now=T0 + 5 * MINUTE)])
+        sent = out["results"][-1]["sent"]
+        self.assertEqual([call["method"] for call in sent], ["sendPhoto"])
+        body = sent[0]["body"]
+        self.assertEqual((body["chat_id"], body["parse_mode"]), (42, "HTML"))
+        self.assertEqual((body["photo"]["type"], body["photo"]["head"]), ("image/png", [137, 80, 78, 71]))
+        lines = body["caption"].splitlines()
+        self.assertEqual(lines, [
+            "<b>Cairn · Fri 13 Nov</b>",
+            "All good.",
+            "<b>ASUS</b> on, light load, 3 sessions, 1 live",
+            "<b>Mac</b> on, light load, 2 sessions, 1 live",
+            "<b>Today</b> 5 sessions, 2 shipped, 2h 47m",
+        ])
+        self.assertEqual(labels(body["reply_markup"]), [["ASUS", "Mac", "Today"], ["Refresh"]])
+        self.assertEqual(body["reply_markup"]["inline_keyboard"][0][1]["callback_data"], "v:" + MAC_ID)
+
+    def test_a_button_puts_another_view_in_the_place_of_the_one_shown(self):
+        out = self.run_steps([*TWO, button(42, "v:" + MAC_ID), button(42, "v:day"), button(42, "v:all"), button(666, "v:all"),
+                              button(42, "v:" + MAC_ID, photo=False), {**button(42, "v:all"), "refuse": "editMessageMedia", "description": "Bad Request: message is not modified"},
+                              button(42, "nonsense")])
+        computer, day, overview, stranger, no_photo, same, nonsense = out["results"][len(TWO):]
+        self.assertEqual([call["method"] for call in computer["sent"]], ["answerCallbackQuery", "editMessageMedia"])
+        edit = computer["sent"][1]["body"]
+        self.assertEqual((edit["chat_id"], edit["message_id"], edit["media"]["type"], edit["media"]["media"]), (42, 9, "photo", "attach://picture"))
+        self.assertEqual(edit["picture"]["head"], [137, 80, 78, 71])
+        caption = edit["media"]["caption"].splitlines()
+        self.assertEqual(caption[:3], ["<b>MacBook Pro 15,4</b>", "On, as of 19:00", "Light load: processor 45%, memory 40%, plugged in 100%"])
+        self.assertIn("Cairn app closed (5ba5fd8) · brain in sync with GitHub · watcher off, the app is closed", caption)
+        self.assertEqual(labels(edit["reply_markup"]), [["Overview", "ASUS", "Today"], ["Refresh"]])
+        today = day["sent"][1]["body"]["media"]["caption"]
+        self.assertIn("5 AI sessions: 2 shipped, 1 partial, 1 done, 1 live", today)
+        self.assertIn("Live: Add dark mode &lt;to&gt; the settings page; Fix the GPX import", today)  # a title cannot break the markup
+        self.assertIn("Tasks: 17 to do, 1 in progress", today)
+        self.assertIn("GitHub Actions: 42 of 2,000 free minutes (2%)", today)
+        self.assertEqual(labels(day["sent"][1]["body"]["reply_markup"]), [["Overview", "ASUS", "Mac"], ["Refresh"]])
+        self.assertTrue(overview["sent"][1]["body"]["media"]["caption"].startswith("<b>Cairn · Fri 13 Nov</b>"))
+        self.assertEqual(stranger["sent"], [])
+        self.assertEqual([call["method"] for call in no_photo["sent"]], ["answerCallbackQuery", "sendPhoto"])  # nothing to put it in place of
+        self.assertEqual([call["method"] for call in same["sent"]], ["answerCallbackQuery", "editMessageMedia"])  # a Refresh with nothing new
+        self.assertEqual([call["method"] for call in nonsense["sent"]], ["answerCallbackQuery"])
+
+    def test_a_computer_that_stopped_reporting_is_shown_as_quiet_and_its_problems_are_dropped(self):
+        late = T0 + 2 * HOUR
+        troubled = hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, problems=["the session watcher stopped"])
+        out = self.run_steps([*TWO[:-1], troubled, message(42, "/status", now=T0 + MINUTE),
+                              hand_over("ASUS EXPERTBOOK P5405CSA", "ASUS", now=late, alerts=["1 check failed in today's sessions"]),
+                              message(42, "/status", now=late + MINUTE), button(42, "v:" + MAC_ID, now=late + MINUTE),
+                              message(42, "/status", now=late + 2 * HOUR)])
+        both, _, one, computer, none = out["results"][len(TWO):]
+        self.assertEqual(both["sent"][0]["body"]["caption"].splitlines()[1], "Needs a look: the session watcher stopped (Mac).")
+        caption = one["sent"][0]["body"]["caption"].splitlines()
+        self.assertEqual(caption[1], "Needs a look: 1 check failed in today's sessions.")
+        self.assertEqual(caption[3], "<b>Mac</b> quiet since 19:00 (2 h ago)")
+        self.assertEqual(computer["sent"][1]["body"]["media"]["caption"].splitlines()[1], "Quiet since 19:00 (2 h ago)")
+        self.assertEqual(none["sent"][0]["body"]["caption"].splitlines()[1], "Every computer is quiet.")
+
+    def test_nobody_at_the_keyboard_is_said(self):
+        idle = hand_over("ASUS EXPERTBOOK P5405CSA", "ASUS", load={"level": "light", "cpu": 3, "ram": 40, "idle": 200})
+        out = self.run_steps([SETUP, idle, PAIR])
+        self.assertIn("<b>ASUS</b> on, nobody at it for 3h 20m, light load", out["results"][2]["sent"][1]["body"]["caption"])
+
+    def test_every_view_is_a_picture_a_browser_can_open(self):
+        picture = lambda view: {"method": "GET", "path": "/picture?view=" + view, "headers": AUTH, "now": T0 + MINUTE}  # noqa: E731
+        out = self.run_steps([*TWO, picture("all"), picture("day"), picture(ASUS_ID), picture(MAC_ID), picture("nobody")])
+        overview, day, asus, mac, unknown = [r["png"] for r in out["results"][len(TWO):]]
+        for png in (overview, day, asus, mac):
+            self.assertEqual((png["head"], png["width"]), ([137, 80, 78, 71], 800))
+            self.assertEqual(png["opened"], [800, png["height"]])
+            self.assertTrue(500 < png["height"] < 1000 and 5000 < png["size"] < 60000, png)
+        self.assertGreater(asus["height"], mac["height"])  # the Mac has no hours at the keyboard to draw
+        self.assertEqual(unknown, overview)  # a view nobody knows is the overview
+
+    def test_figures_that_are_missing_or_odd_still_make_a_report(self):
+        bare = {"method": "PUT", "path": "/status", "headers": AUTH, "now": T0,
+                "body": {"machine": "Odd PC", "text": "x", "facts": {"load": "?", "today": None, "week": [1, "a"], "live": "no", "problems": "x"}}}
+        out = self.run_steps([SETUP, bare, PAIR, button(42, "v:odd-pc"), button(42, "v:day")])
+        paired, computer, day = out["results"][2:]
+        self.assertEqual([call["method"] for call in paired["sent"]], ["sendMessage", "sendPhoto"])
+        self.assertEqual(computer["sent"][1]["method"], "editMessageMedia")
+        self.assertIn("No AI sessions today.", day["sent"][1]["body"]["media"]["caption"])
+        too_much = {**bare, "body": {**bare["body"], "facts": {"live": ["x" * 9000]}}}
+        self.assertEqual(self.run_steps([SETUP, too_much])["results"][1]["status"], 400)
 
     def test_daily_report_goes_once_at_the_chosen_local_hour(self):
-        # 12:00Z is 19:00 on the PC, so 21:00 there is two hours later.
+        # 12:00Z is 19:00 on the computers, so 21:00 there is two hours later.
         out = self.run_steps([
-            SETUP, {**STATUS, "now": T0 + HOUR}, PAIR,
+            *TWO,
             {"daily": True, "now": T0 + HOUR},
             {"daily": True, "now": T0 + 2 * HOUR},
             {"daily": True, "now": T0 + 3 * HOUR},
             {"daily": True, "now": T0 + 25 * HOUR},
             {"daily": True, "now": T0 + 26 * HOUR},
         ])
-        early, due, again, next_early, next_due = out["results"][3:]
+        early, due, again, next_early, next_due = out["results"][len(TWO):]
         self.assertEqual(early["result"], {"sent": False, "why": "too_early"})
-        self.assertEqual(due["result"], {"sent": True})
-        self.assertEqual(due["sent"][0]["body"]["text"], "All good.\n\nAs of 20:00.")
+        self.assertEqual(due["result"], {"sent": True, "view": "all"})
+        self.assertEqual([call["method"] for call in due["sent"]], ["sendPhoto"])
         self.assertEqual(again["result"], {"sent": False, "why": "already_sent"})
         self.assertEqual(next_early["result"]["why"], "too_early")
-        self.assertEqual(next_due["result"], {"sent": True})
-        text = next_due["sent"][0]["body"]["text"]
-        self.assertTrue(text.startswith("Cairn has been quiet since 2026-11-13 20:00 (25 h ago)"), text)
-        self.assertIn("All good.", text)
+        self.assertEqual(next_due["result"]["sent"], True)
+        caption = next_due["sent"][0]["body"]["caption"].splitlines()
+        self.assertEqual(caption[1], "Every computer is quiet.")
+        self.assertEqual(caption[2], "<b>ASUS</b> quiet since 11-13 19:00 (26 h ago)")
 
-    def test_a_failed_send_is_tried_again_the_next_hour(self):
+    def test_a_picture_telegram_refuses_does_not_cost_the_report(self):
         out = self.run_steps([
-            SETUP, STATUS, PAIR,
-            {"daily": True, "now": T0 + 2 * HOUR, "refuse": "sendMessage"},
-            {"daily": True, "now": T0 + 3 * HOUR},
+            *TWO,
+            {"daily": True, "now": T0 + 2 * HOUR, "refuse": "sendPhoto"},
+            {"daily": True, "now": T0 + 26 * HOUR, "refuse": ["sendPhoto", "sendMessage"]},
+            {"daily": True, "now": T0 + 27 * HOUR},
         ])
-        failed, retried = out["results"][3:]
+        words_only, failed, retried = out["results"][len(TWO):]
+        self.assertEqual([call["method"] for call in words_only["sent"]], ["sendPhoto", "sendMessage"])
+        self.assertEqual(words_only["result"]["sent"], True)
+        fallback = words_only["sent"][1]["body"]
+        self.assertTrue(fallback["text"].startswith("<b>Cairn · Fri 13 Nov</b>"))
+        self.assertEqual(labels(fallback["reply_markup"]), [["ASUS", "Mac", "Today"], ["Refresh"]])
         self.assertFalse(failed["result"]["sent"])
-        self.assertEqual(retried["result"], {"sent": True})
+        self.assertEqual(retried["result"]["sent"], True)  # tried again the next hour
+        self.assertEqual([call["method"] for call in retried["sent"]], ["sendMessage"])  # and in words: see the next test
+
+    def test_a_second_try_answers_in_words_so_a_picture_that_is_too_dear_never_costs_the_answer(self):
+        # A request that runs out of processor time is cut off with nothing sent; Telegram then sends the
+        # same update again, and the hourly run comes round again.
+        asked = {**message(42, "/status"), "body": {"update_id": 501, "message": {"chat": {"id": 42}, "text": "/status"}}}
+        pressed = button(42, "v:day")
+        pressed = {**pressed, "body": {"update_id": 502, **pressed["body"]}}
+        out = self.run_steps([*TWO, asked, asked, pressed, pressed, {**asked, "body": {**asked["body"], "update_id": 503}}])
+        first, again, press, press_again, another = out["results"][len(TWO):]
+        self.assertEqual([call["method"] for call in first["sent"]], ["sendPhoto"])
+        self.assertEqual([call["method"] for call in again["sent"]], ["sendMessage"])
+        self.assertTrue(again["sent"][0]["body"]["text"].startswith("<b>Cairn · Fri 13 Nov</b>"))
+        self.assertEqual(labels(again["sent"][0]["body"]["reply_markup"]), [["ASUS", "Mac", "Today"], ["Refresh"]])
+        self.assertEqual([call["method"] for call in press["sent"]], ["answerCallbackQuery", "editMessageMedia"])
+        self.assertEqual([call["method"] for call in press_again["sent"]], ["answerCallbackQuery", "sendMessage"])
+        self.assertEqual([call["method"] for call in another["sent"]], ["sendPhoto"])
+
+    def test_the_other_commands(self):
+        out = self.run_steps([*TWO, message(42, "/today"), message(42, "/help"), message(42, "hello"), message(666, "/help")])
+        today, help_, other, stranger = out["results"][len(TWO):]
+        self.assertTrue(today["sent"][0]["body"]["caption"].startswith("<b>Today · Fri 13 Nov</b>"))
+        self.assertIn("/status every computer at a glance", help_["sent"][0]["body"]["text"])
+        self.assertIn("Send /status", other["sent"][0]["body"]["text"])
+        self.assertEqual(stranger["sent"], [])
 
     def test_nothing_is_sent_before_a_chat_is_paired(self):
-        out = self.run_steps([SETUP, STATUS, {"daily": True, "now": T0 + 2 * HOUR}, {"method": "POST", "path": "/send", "headers": AUTH}])
+        out = self.run_steps([SETUP, ASUS, {"daily": True, "now": T0 + 2 * HOUR}, {"method": "POST", "path": "/send", "headers": AUTH}])
         daily, send = out["results"][2:]
         self.assertEqual(daily["result"], {"sent": False, "why": "not_paired"})
         self.assertEqual((send["status"], send["sent"]), (409, []))
 
     def test_off_forgets_everything(self):
-        out = self.run_steps([SETUP, STATUS, PAIR, {"method": "POST", "path": "/off", "headers": AUTH}, message(42, "/status")])
-        off, after = out["results"][3:]
+        out = self.run_steps([*TWO, JOIN, {"method": "POST", "path": "/off", "headers": AUTH}, message(42, "/status"), MAC])
+        off, after, computer = out["results"][len(TWO) + 1:]
         self.assertEqual([call["method"] for call in off["sent"]], ["deleteWebhook"])
         self.assertEqual(out["kept"], {})
         self.assertEqual(after["sent"], [])
+        self.assertEqual(computer["status"], 403)
 
 
 if __name__ == "__main__":

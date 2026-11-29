@@ -2,6 +2,21 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 120,
+      "date": "2026-11-29",
+      "title": "The Telegram bot reports every computer, with a picture and buttons",
+      "changes": [
+        "The Telegram bot reports every computer that shares the brain, not only the one that set it up. Why: the report said how the ASUS was doing and nothing about the Mac, and when the ASUS was off there was no telling whether the Mac was on. The Worker now keeps the latest figures of each computer and shows one that stopped reporting as quiet, with since when (#121)",
+        "A second computer joins with cairn telegram join --worker <address>. It makes a key of its own and gives the Worker only that key's SHA-256, so the first computer's key never has to travel. The bot asks in the chat, '\"MacBook Pro 15,4\" asks to report here too (code 4F2A). Add it?', with an Add it button; cairn telegram add NAME on the first computer does the same. A computer that was let in can hand over its own status and nothing else (#121)",
+        "The report is shorter: one picture and five lines instead of some twelve lines of text. The picture shows each computer (on or quiet, processor, memory, its sessions today), the day in four figures and the session time of the last seven days. The Worker draws it itself from letters drawn beforehand (the app's own font), about 12 to 20 ms of processor time on Cloudflare (#121)",
+        "Buttons under the report: one for each computer (load, power, network, the app, the brain's sync, the watcher, time at the keyboard by hour), Today (how the sessions stand, checks, tasks, GitHub Actions minutes, what is live) and Refresh. The pressed view takes the place of the one shown, so the chat does not fill up. /today and /help are new commands (#121)",
+        "The bot has a profile: what it does (about and description), a menu of its commands, and the app's icon as its photo. The Worker writes it itself, once, also when it is put over an older Worker; cairn telegram profile writes it again. The bot's name is left as you chose it, and a photo you gave it is kept (#121)",
+        "cairn telegram push hands the status over when it is due and is quiet otherwise, for a computer whose desktop app is not open: a scheduled task runs it. A closed app is then said as closed and is not a problem, and its watcher is not counted as stopped (#121)",
+        "A commit that waits for its push is a problem only after half an hour, not at the moment between a commit and the next sync. The load is read from the computer itself when the watcher's note of it is older than 20 minutes. On a Mac with the Python from python.org the Worker is reached with macOS's own certificates (#121)",
+        "What it does not do: the Worker has to be deployed again by whoever holds its Cloudflare account, and until then it goes on sending the old text. A request that Cloudflare cuts off for processor time sends nothing, so the second try (Telegram's, or the next hour's) answers in words with the same buttons instead of a picture (#121)"
+      ]
+    },
+    {
       "build": 119,
       "date": "2026-11-27",
       "title": "Every chat is on the Vibe page from its first command",

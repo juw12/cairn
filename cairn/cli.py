@@ -885,7 +885,7 @@ def cmd_widget(brain: Brain, args) -> int:
 
 
 def cmd_telegram(brain: Brain, args) -> int:
-    """Cairn's daily status in Telegram (see cairn/telegram.py)."""
+    """Cairn's status in Telegram, from every computer of the brain (see cairn/telegram.py)."""
     from . import telegram
 
     action = args.telegram_action
@@ -896,7 +896,7 @@ def cmd_telegram(brain: Brain, args) -> int:
         if action == "setup":
             if args.worker or args.key:
                 telegram.save_worker(args.worker or telegram.load_config().get("worker", ""), args.key or "")
-                print("Saved the Worker's address and key for this PC.")
+                print("Saved the Worker's address and key for this computer.")
             if not args.token:
                 if args.worker or args.key:
                     return 0
@@ -906,6 +906,38 @@ def cmd_telegram(brain: Brain, args) -> int:
             print(f"Connected @{result['bot']}. Open this on your phone and press Start to pair your chat:")
             print(f"  {result['link']}")
             print(f"After that it reports every day at {telegram._hour(telegram.load_config().get('hour')):02d}:00, and /status answers any time.")
+            return 0
+        if action == "join":
+            worker = args.worker or telegram.load_config().get("worker", "")
+            if not worker:
+                print("Usage: cairn telegram join --worker https://cairn-telegram.<you>.workers.dev  (the address the first computer uses)", file=sys.stderr)
+                return 2
+            telegram.join(worker)
+            result = telegram.push(brain, force=True)
+            if result.get("sent"):
+                print("This computer reports to the bot now.")
+            else:
+                print(f"Joined; not reporting yet: {result.get('why')}")
+            return 0
+        if action in ("add", "remove"):
+            if not args.token:
+                print(f"Usage: cairn telegram {action} NAME  (a computer's name, or the short one on its button)", file=sys.stderr)
+                return 2
+            answer = telegram.let_in(args.token, allow=action == "add")
+            print(f"\"{answer['added']}\" reports to the bot from now on." if action == "add" else f"Took {answer.get('removed', args.token)} out of the report.")
+            return 0
+        if action == "push":
+            result = telegram.push(brain)
+            if not result.get("sent") and result.get("why") not in ("waiting", "unchanged", "not set up"):
+                print(f"Not handed over: {result.get('why')}", file=sys.stderr)
+                return 1
+            return 0
+        if action == "profile":
+            done = telegram.profile()
+            said = {True: "written", False: "refused by Telegram", "kept": "kept as it was"}
+            for name in ("about", "description", "commands", "menu", "photo", "buttons"):
+                if name in done:
+                    print(f"  {name}: {said.get(done[name], done[name])}")
             return 0
         if action == "off":
             print("Forgot the bot: nothing more is sent." if telegram.off() else "No bot was connected.")
@@ -923,15 +955,26 @@ def cmd_telegram(brain: Brain, args) -> int:
             print("Not set up. Deploy worker/cairn-telegram.js (see worker/README.md), then:")
             print("  cairn telegram setup --worker https://cairn-telegram.<you>.workers.dev --key <CAIRN_KEY>")
             print("  cairn telegram setup <bot token from @BotFather>")
+            print("On a second computer of the same brain: cairn telegram join --worker <the same address>")
             return 0
         print(f"Worker: {info['worker']}")
+        if info["own"] and not info.get("let_in"):
+            code = f" (code {info['code']})" if info["code"] else ""
+            print(f"This computer joined with a key of its own and waits to be let in{code}.")
+            print("Press Add it in the bot's chat, or run `cairn telegram add NAME` on the computer that set the bot up.")
+            return 0
         if not info["bot"]:
             print("No bot yet. Make one with @BotFather (/newbot), then: cairn telegram setup <bot token>")
             return 0
         print(f"Bot: @{info['bot']}" + ("" if info.get("paired") else "  (no chat paired yet: run setup again and open its link)"))
         print(f"Daily report: {info['hour']:02d}:00" + (f", last sent {info['sent']}" if info.get("sent") else ", none sent yet"))
-        if info.get("at"):
-            print(f"Worker last heard from this PC: {dt.datetime.fromtimestamp(info['at'] / 1000):%Y-%m-%d %H:%M}")
+        for computer in info.get("computers", []):
+            heard = f"last heard {dt.datetime.fromtimestamp(computer['at'] / 1000):%Y-%m-%d %H:%M}" if computer.get("at") else "no report yet"
+            print(f"  {computer.get('short', '')}: {computer.get('name', '')}, {heard}" + (" (holds the key)" if computer.get("key") else ""))
+        for asking in info.get("asking", []):
+            print(f"  waiting to be let in: {asking.get('name', '')} (code {asking.get('code', '')})")
+        if not info.get("computers") and info.get("at"):
+            print(f"Worker last heard from this computer: {dt.datetime.fromtimestamp(info['at'] / 1000):%Y-%m-%d %H:%M}")
         return 0
     except telegram.TelegramError as error:
         print(str(error), file=sys.stderr)
@@ -1052,12 +1095,14 @@ def build_parser() -> argparse.ArgumentParser:
     widget_parser.add_argument("code", nargs="?")
     telegram_parser = sub.add_parser(
         "telegram",
-        help="a Telegram bot that reports Cairn's status every day and answers /status",
-        description="setup <bot token> | show | send | status | off. The bot runs on worker/cairn-telegram.js.",
+        help="a Telegram bot that reports Cairn's status from every computer, once a day and on /status",
+        description="setup <bot token> | join --worker URL | add NAME | remove NAME | show | push | send | profile | status | off. "
+                    "The bot runs on worker/cairn-telegram.js.",
     )
-    telegram_parser.add_argument("telegram_action", nargs="?", default="status", choices=["setup", "show", "send", "status", "off"])
-    telegram_parser.add_argument("token", nargs="?", help="setup: the bot token @BotFather gave you")
-    telegram_parser.add_argument("--worker", default="", help="setup: the Worker's address, https://cairn-telegram.<you>.workers.dev")
+    telegram_parser.add_argument("telegram_action", nargs="?", default="status",
+                                 choices=["setup", "join", "add", "remove", "show", "push", "send", "profile", "status", "off"])
+    telegram_parser.add_argument("token", nargs="?", help="setup: the bot token @BotFather gave you; add, remove: the computer's name")
+    telegram_parser.add_argument("--worker", default="", help="setup, join: the Worker's address, https://cairn-telegram.<you>.workers.dev")
     telegram_parser.add_argument("--key", default="", help="setup: the CAIRN_KEY secret the Worker was deployed with")
     telegram_parser.add_argument("--hour", type=int, default=None, help="setup: hour of the daily report, 0-23 (default 21)")
     sub.add_parser("init", help="create the brain/ folder layout")
