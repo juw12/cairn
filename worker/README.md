@@ -64,14 +64,20 @@ The chat can ask a computer and tell it what to do:
 
 | In the chat | What happens |
 |---|---|
-| plain words, or `/ask what did I ship today` | the AI app of a computer that is on (OpenCode) answers from the brain. It is told to change nothing |
-| `/do pull the repos and say what changed` | the bot asks back with a **Run on ...** button; after the press that computer's AI app carries it out and says what it did |
-| `/run` | one button for each command listed on a computer that is on; a press starts it and its last lines come back |
+| a question in plain words, or `/ask what did I ship today` | the AI app of a computer that is on (OpenCode) answers from the brain, in its read-only mode: it can read and search, and cannot write a file |
+| an order in plain words (`pull the repos and say what changed`), or `/do ...` | the bot asks back with a **Run on ...** button; after the press that computer's AI app carries it out and says what it did. Plain words that begin like an order (pull, run, restart, fix, update ...; not when they end in a question mark) are offered this way, with **Only answer** beside Run for when it was a question after all |
+| `/run`, or **Run a command** under a report | one button for each command listed on a computer that is on; a press starts it and its last lines come back |
 | `mac ...`, `/ask asus ...`, `/do mac ...` | a computer's short name first picks the computer |
 
 The bot answers at once ("Asked Mac. Its answer comes here"), changes that line when the computer
 starts ("Mac is on it since 21:12"), and sends the answer as a reply to your message. A computer looks
 for what waits once a minute. What no computer fetched within 30 minutes is dropped, and the chat is told.
+Nothing has to be remembered: the views, **Run a command** and **Turn alerts off** are buttons (under a
+report, under `/help`, under an alert), and a refusal carries a **Status** button.
+
+A computer that is over the brain's load limit (`cairn vibe limit`) is given no question and no order,
+as it starts no work another computer left for it; the chat is told why and which computer can take it
+instead. A listed command still runs there.
 
 **A computer takes nothing until its owner says so on that computer:**
 

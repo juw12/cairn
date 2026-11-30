@@ -2,6 +2,17 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 122,
+      "date": "2026-11-30",
+      "title": "The Telegram bot: orders in plain words, the load limit, and buttons instead of commands",
+      "changes": [
+        "An order no longer needs /do. Plain words that begin like one (pull the repos, restart the tunnel, please update the app; not when they end in a question mark) are offered with the Run on ... button, and with Only answer beside it for when it was a question after all. Nothing starts without the press. Where no computer takes orders the words stay a question (#123)",
+        "A computer that is over the brain's load limit is given no question and no order from the chat, as it starts no work another computer left for it. Why: on 30 Nov the ASUS was over its limit for hours (a local model at 99% of the processor) and held back the work handed to it, as it should; the bot would have started its AI app all the same. The chat is told why ('ASUS is over its load limit (processor 99% busy ...)') and which computer can take it instead; the computer's page and the report say it too. A listed command still runs (#123)",
+        "Buttons instead of commands to remember: Run a command under a report where a computer lists one, Turn alerts off under an alert, the views, Run a command and the alerts switch under /help, and Status under a refusal (#123)",
+        "What it does not do: the bot does not understand the words. An order that begins with another word ('the tunnel needs a restart') is taken as a question; say /do for it (#123)"
+      ]
+    },
+    {
       "build": 121,
       "date": "2026-11-30",
       "title": "Ask the Telegram bot, and tell a computer what to do",

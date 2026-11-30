@@ -3,6 +3,13 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 122 (2026-11-30): The Telegram bot: orders in plain words, the load limit, and buttons instead of commands
+
+- An order no longer needs /do. Plain words that begin like one (pull the repos, restart the tunnel, please update the app; not when they end in a question mark) are offered with the Run on ... button, and with Only answer beside it for when it was a question after all. Nothing starts without the press. Where no computer takes orders the words stay a question ([#123](https://github.com/juw12/cairn/pull/123))
+- A computer that is over the brain's load limit is given no question and no order from the chat, as it starts no work another computer left for it. Why: on 30 Nov the ASUS was over its limit for hours (a local model at 99% of the processor) and held back the work handed to it, as it should; the bot would have started its AI app all the same. The chat is told why ('ASUS is over its load limit (processor 99% busy ...)') and which computer can take it instead; the computer's page and the report say it too. A listed command still runs ([#123](https://github.com/juw12/cairn/pull/123))
+- Buttons instead of commands to remember: Run a command under a report where a computer lists one, Turn alerts off under an alert, the views, Run a command and the alerts switch under /help, and Status under a refusal ([#123](https://github.com/juw12/cairn/pull/123))
+- What it does not do: the bot does not understand the words. An order that begins with another word ('the tunnel needs a restart') is taken as a question; say /do for it ([#123](https://github.com/juw12/cairn/pull/123))
+
 ## Build 121 (2026-11-30): Ask the Telegram bot, and tell a computer what to do
 
 - A question in the bot's chat, in plain words or after /ask, is answered by a computer that is on: its own AI app (OpenCode) looks in the brain and is told to change nothing. Why: the bot could only report, and 'what did I ship today' or 'what is still open' needed a computer in front of you. A real question on the Mac came back in 137 seconds ([#122](https://github.com/juw12/cairn/pull/122))

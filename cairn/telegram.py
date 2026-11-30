@@ -26,7 +26,7 @@ quiet once it stopped reporting.
     cairn telegram off                  forget the bot (on a joined computer: stop reporting from it)
 
 The chat can also ask and tell. A question (plain words, or /ask) is answered by this computer's own AI
-app (OpenCode, as for work another computer left here), told to change nothing; /do has it carry something
+app (OpenCode, as for work another computer left here) in its read-only mode, and told to change nothing; /do has it carry something
 out, after a press on Run in the chat; /run starts a command from this computer's own list. The Worker only
 keeps what was asked until this computer fetches it, once a minute. Nothing is taken until `cairn telegram
 allow` was run here: whoever holds the chat can then make this computer act, so it is the owner's switch,
@@ -58,7 +58,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import __version__, activity, chat, core, github_usage, machine, publish, relay, runner, vibe, watch
+from . import __version__, activity, chat, core, github_usage, limit, machine, publish, relay, runner, vibe, watch
 
 DEFAULT_HOUR = 21
 CHECK_SECONDS = 60  # how often the desktop app looks: for what the chat asked, and whether a hand-over is due
@@ -450,6 +450,18 @@ def _waiting_handoffs(brain) -> tuple[list[dict], int]:
     return named, len(threads)
 
 
+def over_limit(brain, now: dt.datetime | None = None) -> str:
+    """Why this computer is over the load limit of the brain (`cairn vibe limit`), "" when it is not.
+    A computer over its limit starts no new work for its AI app, whoever asks."""
+    try:
+        reading = limit.status(brain, now)
+    except Exception:  # noqa: BLE001 - a limit that cannot be read holds nothing back
+        return ""
+    if reading.get("state") != "over":
+        return ""
+    return "; ".join(str(reason) for reason in reading.get("why") or []) or "too busy for too long"
+
+
 def facts(brain, app: dict | None = None, now: dt.datetime | None = None, load="read", state: dict | None = None) -> dict:
     """Everything this computer hands over, as figures the Worker turns into lines and pictures.
     `load` is this computer's load ("read" reads it); `state` carries what has to be remembered from one
@@ -481,6 +493,9 @@ def facts(brain, app: dict | None = None, now: dt.datetime | None = None, load="
         problems.append("an update is waiting for Cairn to restart")
     else:
         app_state = "running"
+    tired = over_limit(brain, now)
+    if tired:
+        problems.append(f"the load is over the limit: {tired}")
     brain_state = _brain_facts(brain, problems, state, now)
     watcher = _watcher_facts(brain, app, now, problems)
     found = {
@@ -507,6 +522,8 @@ def facts(brain, app: dict | None = None, now: dt.datetime | None = None, load="
         # A session that ran on past midnight is counted on the day it started: a day is shown as 24 hours at most.
         "week": [{"d": f"{dt.date.fromisoformat(entry['day']):%a}", "m": min(24 * 60, entry["minutes"])} for entry in week],
     }
+    if tired:
+        found["limit"] = {"state": "over", "why": _short(tired, 120)}
     if not app.get("autoSync", True):
         found["sync"] = "switched off in Settings"
     if app_state != "closed":  # phone access is the app's: with the app closed there is nothing to say
@@ -927,6 +944,9 @@ def carry_out(brain, job: dict, run=runner.run_agent, shell=subprocess.run) -> t
         if result.returncode:
             return False, f"ended with code {result.returncode}" + (f"\n{tail}" if tail else "")
         return True, tail or "it ended well and printed nothing."
+    tired = over_limit(brain)
+    if tired:  # the owner's own rule, and it holds whoever asks: work another computer left here waits the same way
+        return False, f"this computer is over its load limit ({tired}), so it starts no new work until it has rested."
     where = runner.program("opencode")
     if not where:
         return False, "OpenCode, the AI app that answers here, is not installed on this computer."
@@ -935,8 +955,9 @@ def carry_out(brain, job: dict, run=runner.run_agent, shell=subprocess.run) -> t
     try:
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.write_text("telegram " + str(job.get("id", "")), encoding="utf-8")  # other work for the app waits its turn
+        # A question runs in the app's read-only mode: it is told to change nothing, and it cannot write a file.
         answer, problem = run("opencode", where, f"Telegram: {said}"[:90], f"{rules}\nWhat he wrote:\n{said}", brain.dir.parent,
-                              ASK_MINUTES if kind == "ask" else DO_MINUTES)
+                              ASK_MINUTES if kind == "ask" else DO_MINUTES, kind == "ask")
     finally:
         mark.unlink(missing_ok=True)
     if problem:

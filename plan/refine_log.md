@@ -265,7 +265,18 @@ transcript of each version; both orders, a win counts when it holds in both.
 | 1 | lists, ask, do, run, allow, alerts | G1-G5 pass | 9 | 8.5 | 10 | 9 | **9.1** | v1 wins both orders | yes |
 | 2 | every wait says when the request is dropped; a refusal names the computer that can take it instead, or when to send it again; a command that ends well says what it printed, not "done" | G1-G5 pass | 8.5 | 9 | 9.5 | 8.5 | **8.8** (v1 by the same two judges: 8.45) | v2 wins both orders | yes (gain 0.38) |
 
+| 3 (build 122, "continue next all till done") | an order in plain words is offered with Run and Only answer; a computer over the load limit is given no work and the chat is told why; buttons instead of commands (Run a command, Turn alerts off, Status under a refusal, the computer that can take it instead) | G1-G5 pass | 8.5 | 9 | 9.5 | 8.5 | **8.8** (v2 by the same two judges: 7.9) | v3 wins both orders | yes (gain 0.9) |
+
 **Stop reason:** done for the loop (gates G1 to G5 pass, 8.8 >= 8.5). G6 and G7 are in the run queue above.
 
-What the judges asked for and was not done: orders in plain words (a message that reads like an order is offered
-with the Run button without /do), and /ask, /do and /alerts as buttons under each reply. Both are new features.
+After round 3, from what its judges asked for: a question runs in OpenCode's read-only mode (its plan agent), not
+only told to change nothing (tried on the Mac: the answer came in 85 s and the file the question asked for was
+not written); a test that fails when the menu of commands and the help text drift apart; the load limit and
+"Ask Mac instead" are in the transcript.
+
+Found in this run: the ASUS did not start the deploy left for it because it was over the brain's load limit
+(processor 99% for hours), which is the rule working. The bot would not have honoured that rule; build 122 does.
+
+Checked on Cloudflare itself with a throwaway Worker on another account (deleted again), build 122's code: the
+Mac's real client joined with a key of its own, fetched a listed command and a question, started each once, and
+handed both answers in; the question was answered by OpenCode. Telegram itself was not in that check.

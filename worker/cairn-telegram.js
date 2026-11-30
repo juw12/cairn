@@ -86,9 +86,10 @@ const HELP =
   "/today the day · /live sessions running · /tasks · /handoffs between the computers\n" +
   "\n" +
   "<b>Ask and tell</b>\n" +
-  "Write a question, or /ask ..., and a computer that is on answers it from the brain. Begin with its name " +
-  "to pick one: <code>mac what is still open</code>.\n" +
-  "/do ... has a computer carry it out, after you press Run. /run starts a command you listed on it.\n" +
+  "Write a question (or /ask ...) and a computer that is on answers it from the brain. Begin with its name to pick one: " +
+  "<code>mac what is still open</code>.\n" +
+  "Write an order (<code>pull the repos</code>) and it is offered with a Run button; /do ... says it is one. " +
+  "/run starts a command you listed on a computer.\n" +
   "A computer takes these only once <code>cairn telegram allow ask do</code> was run on it.\n" +
   "\n" +
   "/alerts off stops the message that comes when something new needs a look.\n" +
@@ -313,6 +314,7 @@ function computerRows(pc) {
   const add = (label, value) => {
     if (words(value)) rows.push([label, words(value, 60)]);
   };
+  if (part(facts.limit).state === "over") add("Load limit", "over: " + (words(part(facts.limit).why, 50) || "too busy for too long"));
   add("Power", load.power);
   add("Up", load.uptime);
   add("Network", load.net);
@@ -448,7 +450,10 @@ export function keyboard(model, view) {
   const rows = first.length > 4 ? [first.slice(0, 3), first.slice(3)] : [first];
   const second = [["Live", "live"], ["Tasks", "tasks"], ["Handoffs", "hand"]].filter((entry) => entry[1] !== view);
   if (model.newest) rows.push(second.map(([label, name]) => ({ text: label, callback_data: "v:" + name })));
-  rows.push([{ text: "Refresh", callback_data: "v:" + view }]);
+  const last = [{ text: "Refresh", callback_data: "v:" + view }];
+  const listed = model.pcs.some((pc) => (pc.state === "on" || pc.state === "idle") && Array.isArray(pc.facts.can) && pc.facts.can.includes("run") && Array.isArray(pc.facts.actions) && pc.facts.actions.length);
+  if (listed) last.push({ text: "Run a command", callback_data: "m:run" });
+  rows.push(last);
   return { inline_keyboard: rows.filter((row) => row.length) };
 }
 
@@ -1320,11 +1325,23 @@ async function jobsHeld(env, now) {
 }
 
 // The computers that are on and take this kind of job, the one heard from last first.
+// A computer over its load limit starts no new work for its AI app (the owner's own rule, cairn vibe
+// limit); a listed command is small and still runs.
+const overLimit = (pc) => part(pc.facts.limit).state === "over";
+
 function takers(model, kind) {
   return model.pcs
     .filter((pc) => (pc.state === "on" || pc.state === "idle") && Array.isArray(pc.facts.can) && pc.facts.can.includes(kind))
+    .filter((pc) => kind === "run" || !overLimit(pc))
     .sort((left, right) => right.record.at - left.record.at);
 }
+
+// Plain words that begin like an order ("pull the repos", "please restart the tunnel") are offered with the
+// Run button; everything else, and anything that ends in a question mark, is a question.
+const ORDER_RE = /^(?:(?:please|pls|tolong)\s+)?(?:pull|push|run|start|stop|restart|deploy|update|upgrade|install|build|merge|commit|sync|fix|delete|remove|create|make|write|add|send|post|publish|open|close|clean|tidy|rename|move|copy|download|upload|kill|reboot|enable|disable|turn|set|change|edit|finish|continue|jalankan|tarik|perbarui|hapus|buat|kirim|perbaiki|lanjutkan)\b/i;
+export const readsAsOrder = (said) => !/\?\s*$/.test(said) && ORDER_RE.test(said.trim());
+
+const STATUS_KEY = { inline_keyboard: [[{ text: "Status", callback_data: "v:all" }]] };
 
 // "mac what is open" names a computer first: [that computer or null, the rest].
 function addressed(model, said) {
@@ -1340,6 +1357,9 @@ function whyNot(pc, kind, model) {
   const others = model ? takers(model, kind).filter((other) => other.id !== pc.id) : [];
   const instead = others.length ? ` ${others[0].short} can: begin with its name, ${others[0].short.toLowerCase()} ...` : "";
   if (pc.state === "new") return `${pc.short} has not reported yet, so it cannot take this now.${instead}`;
+  if (pc.state !== "quiet" && overLimit(pc) && Array.isArray(pc.facts.can) && pc.facts.can.includes(kind)) {
+    return `${pc.short} is over its load limit (${words(part(pc.facts.limit).why, 90) || "too busy for too long"}), so it starts no new work until it has rested. The limit is the brain's: cairn vibe limit.${instead}`;
+  }
   if (pc.state === "quiet") {
     return `${pc.short} is quiet since ${pc.when} (asleep, off, or Cairn closed), so it cannot take this now.` + (instead || " Try again when /status shows it on.");
   }
@@ -1353,7 +1373,7 @@ const quoted = (said) => "\u201c" + (said.length > 300 ? said.slice(0, 300) + "\
 
 // A question or an order from the chat. A question goes straight to a computer; an order waits for a
 // press on Run, so a slip of the thumb starts nothing.
-async function chatAsks(env, fetchImpl, now, bot, chatId, messageId, kind, said) {
+async function chatAsks(env, fetchImpl, now, bot, chatId, messageId, kind, said, guessed = false) {
   const say = (reply, markup) =>
     telegram(fetchImpl, bot.token, "sendMessage", {
       chat_id: chatId,
@@ -1365,13 +1385,29 @@ async function chatAsks(env, fetchImpl, now, bot, chatId, messageId, kind, said)
   const [named, rest] = addressed(model, said.trim());
   const what = rest.slice(0, MAX_JOB_TEXT);
   if (!what) return say(kind === "ask" ? "Ask what? For example: /ask what did I ship today" : "Do what? For example: /do mac pull the repos");
+  if (guessed && readsAsOrder(what)) {
+    // an order in plain words; where no computer takes orders at all it is still a question one can answer
+    const takesOrders = (pc) => Array.isArray(pc.facts.can) && pc.facts.can.includes("do");
+    if (named ? takesOrders(named) : model.pcs.some(takesOrders)) kind = "do";
+  }
   const able = takers(model, kind);
-  if (named && !able.includes(named)) return say(whyNot(named, kind, model));
+  if (named && !able.includes(named)) {
+    // the computer he named cannot take it: say why, and offer the ones that can with one press
+    const held = await jobsHeld(env, now);
+    if (!able.length || held.length >= MAX_JOBS) return say(whyNot(named, kind, model), STATUS_KEY);
+    const kept = { id: newId(), kind, text: what, pc: "", at: now, state: "asked", ask: messageId, note: null };
+    const offers = able.slice(0, 2).map((pc) => ({ text: `${kind === "ask" ? "Ask" : "Run on"} ${pc.short} instead`, callback_data: `g:${kept.id}:${pc.id}` }));
+    const refusal = await say(whyNot(named, kind, null), { inline_keyboard: [offers, STATUS_KEY.inline_keyboard[0]] });
+    if (refusal.ok) await save(env, "jobs", [...held, kept]);
+    return refusal;
+  }
   if (!named && !able.length) {
     const on = model.pcs.filter((pc) => pc.state === "on" || pc.state === "idle");
     const asleep = model.pcs.filter((pc) => pc.state === "quiet" && Array.isArray(pc.facts.can) && pc.facts.can.includes(kind));
-    if (asleep.length && on.length) return say(`${asleep.map((pc) => pc.short).join(" and ")} would take this but is quiet (asleep, off, or Cairn closed), and ${on.map((pc) => pc.short).join(" and ")} does not take ${KINDS[kind]}. Send it again when /status shows ${asleep[0].short} on.`);
-    return say(on.length ? `No computer takes ${KINDS[kind]} from Telegram yet. On one of them: cairn telegram allow ${kind}` : "Every computer is quiet (asleep, off, or Cairn closed), so nothing can take this now. /status shows when each was last heard.");
+    if (asleep.length && on.length) return say(`${asleep.map((pc) => pc.short).join(" and ")} would take this but is quiet (asleep, off, or Cairn closed), and ${on.map((pc) => pc.short).join(" and ")} does not take ${KINDS[kind]}. Send it again when /status shows ${asleep[0].short} on.`, STATUS_KEY);
+    const tired = on.filter((pc) => overLimit(pc) && Array.isArray(pc.facts.can) && pc.facts.can.includes(kind));
+    if (tired.length) return say(whyNot(tired[0], kind, model), STATUS_KEY);
+    return say(on.length ? `No computer takes ${KINDS[kind]} from Telegram yet. On one of them: cairn telegram allow ${kind}` : "Every computer is quiet (asleep, off, or Cairn closed), so nothing can take this now. /status shows when each was last heard.", STATUS_KEY);
   }
   const jobs = await jobsHeld(env, now);
   if (jobs.length >= MAX_JOBS) return say("Twelve things are waiting already. Let the computers catch up first.");
@@ -1384,7 +1420,12 @@ async function chatAsks(env, fetchImpl, now, bot, chatId, messageId, kind, said)
     answer = await say(`Asked ${pc.short}. It fetches this within a minute or two, and its answer comes here. Dropped at ${dropAt(pc, now)} if it does not fetch it.`, { inline_keyboard: [[{ text: "Cancel", callback_data: "x:" + job.id }]] });
   } else {
     const row = (named ? [named] : able).slice(0, 3).map((pc) => ({ text: `Run on ${pc.short}`, callback_data: `g:${job.id}:${pc.id}` }));
-    answer = await say(`Have a computer do this?\n${quoted(what)}`, { inline_keyboard: [row, [{ text: "Cancel", callback_data: "x:" + job.id }]] });
+    const last = [{ text: "Cancel", callback_data: "x:" + job.id }];
+    if (guessed) {
+      job.want = named ? named.id : "";
+      last.unshift({ text: "Only answer", callback_data: "q:" + job.id }); // it was a question after all
+    }
+    answer = await say((guessed ? "This reads like an order. Have a computer do it?" : "Have a computer do this?") + `\n${quoted(what)}`, { inline_keyboard: [row, last] });
   }
   if (!answer.ok) return answer;
   job.note = answer.result && answer.result.message_id ? answer.result.message_id : null;
@@ -1502,7 +1543,7 @@ async function alert(env, fetchImpl, now, short, facts, several) {
     const answer = await telegram(fetchImpl, bot.token, "sendMessage", {
       chat_id: chat.id,
       text: "Needs a look: " + fresh.join("; ") + ".",
-      reply_markup: { inline_keyboard: [[{ text: "Overview", callback_data: "v:all" }]] },
+      reply_markup: { inline_keyboard: [[{ text: "Overview", callback_data: "v:all" }, { text: "Turn alerts off", callback_data: "p:off" }]] },
     });
     sent = Boolean(answer.ok);
     if (sent) times.push(now);
@@ -1510,6 +1551,15 @@ async function alert(env, fetchImpl, now, short, facts, several) {
   await save(env, "alerted", { said, times });
   return sent;
 }
+
+const alertWords = (off) => (off ? "Alerts are off. The daily report still says what needs a look." : "Alerts are on: a message comes when something new needs a look, six a day at most.");
+const alertKey = (off) => ({ inline_keyboard: [[{ text: off ? "Turn alerts on" : "Turn alerts off", callback_data: off ? "p:on" : "p:off" }]] });
+const helpKeys = (off) => ({
+  inline_keyboard: [
+    [{ text: "Status", callback_data: "v:all" }, { text: "Live", callback_data: "v:live" }, { text: "Tasks", callback_data: "v:tasks" }, { text: "Handoffs", callback_data: "v:hand" }],
+    [{ text: "Run a command", callback_data: "m:run" }, { text: off ? "Turn alerts on" : "Turn alerts off", callback_data: off ? "p:on" : "p:off" }],
+  ],
+});
 
 // ---------------------------------------------------------------- Telegram calls this
 
@@ -1554,17 +1604,20 @@ async function hook(request, env, fetchImpl, now) {
   if (start || (views[name] && !rest)) {
     const again = Number.isInteger(update.update_id) && (await secondTry(env, "update:" + update.update_id));
     await show(env, fetchImpl, now, start ? "all" : views[name], bot, from, null, again);
-  } else if (name === "help") await say(HELP, { parse_mode: "HTML" });
+  } else if (name === "help") {
+    const kept = part(await load(env, "alerted"));
+    await say(HELP, { parse_mode: "HTML", reply_markup: helpKeys(kept.off) });
+  }
   else if (name === "ask" || name === "do") await chatAsks(env, fetchImpl, now, bot, from, message.message_id, name, rest);
   else if (name === "run") await runMenu(env, fetchImpl, now, bot, from, message.message_id, rest);
   else if (name === "alerts") {
     const kept = part(await load(env, "alerted"));
     if (rest === "on" || rest === "off") {
       await save(env, "alerted", { ...kept, off: rest === "off" });
-      await say(rest === "off" ? "Alerts are off. The daily report still says what needs a look." : "Alerts are on: a message comes when something new needs a look, six a day at most.");
-    } else await say(`Alerts are ${kept.off ? "off" : "on"}. Change it with /alerts on or /alerts off.`);
+      await say(alertWords(rest === "off"), { reply_markup: alertKey(rest === "off") });
+    } else await say(`Alerts are ${kept.off ? "off" : "on"}.`, { reply_markup: alertKey(Boolean(kept.off)) });
   } else if (command) await say("I do not know that one. /help lists what I take.");
-  else await chatAsks(env, fetchImpl, now, bot, from, message.message_id, "ask", text); // plain words are a question
+  else await chatAsks(env, fetchImpl, now, bot, from, message.message_id, "ask", text, true); // plain words: a question, or an order offered with Run
   return json({ ok: true });
 }
 
@@ -1618,6 +1671,49 @@ async function press(env, fetchImpl, now, bot, pressed, updateId) {
       message_id: message.message_id,
       text: `Left for ${pc.short}. It fetches it within a minute or two; dropped at ${dropAt(pc, now)} if it does not.\n${quoted(job.text)}`,
       reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "x:" + job.id }]] },
+    });
+    return;
+  }
+  const only = /^q:([0-9a-f]{8})$/.exec(data);
+  if (only) {
+    await answer("");
+    const jobs = await jobsHeld(env, now);
+    const job = jobs.find((entry) => entry.id === only[1] && entry.state === "asked");
+    if (!job || now - job.at >= JOB_MS) {
+      await edit("That one is no longer waiting.");
+      return;
+    }
+    const model = picture(await everything(env), now);
+    const able = takers(model, "ask");
+    const pc = (job.want && able.find((entry) => entry.id === job.want)) || able[0];
+    if (!pc) {
+      await edit(`No computer that is on takes questions from Telegram right now.\n${quoted(job.text)}`);
+      return;
+    }
+    Object.assign(job, { kind: "ask", pc: pc.id, state: "queued", at: now, note: message.message_id });
+    await save(env, "jobs", jobs);
+    await telegram(fetchImpl, bot.token, "editMessageText", {
+      chat_id: from,
+      message_id: message.message_id,
+      text: `Asked ${pc.short}. It fetches this within a minute or two, and its answer comes here. Dropped at ${dropAt(pc, now)} if it does not fetch it.`,
+      reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "x:" + job.id }]] },
+    });
+    return;
+  }
+  if (data === "m:run") {
+    await answer("");
+    await runMenu(env, fetchImpl, now, bot, from, message.message_id, "");
+    return;
+  }
+  if (data === "p:on" || data === "p:off") {
+    const off = data === "p:off";
+    await answer("");
+    await save(env, "alerted", { ...part(await load(env, "alerted")), off });
+    await telegram(fetchImpl, bot.token, message.photo ? "sendMessage" : "editMessageText", {
+      chat_id: from,
+      ...(message.photo ? {} : { message_id: message.message_id }),
+      text: alertWords(off),
+      reply_markup: alertKey(off),
     });
     return;
   }
