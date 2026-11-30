@@ -48,17 +48,55 @@ short report a day, and on `/status` in between.
 The report is a picture with a few lines under it and buttons. The overview shows each computer (on or
 quiet, processor, memory, its sessions today), the day in four figures and the session time of the last
 seven days. A button opens one computer (load, power, network, the app, the brain's sync, the watcher,
-time at the keyboard by hour) or the day (how the sessions stand, checks, tasks, GitHub Actions minutes,
-what is live). The pressed view takes the place of the one shown, so the chat does not fill up.
-**Refresh** draws it again.
+time at the keyboard by hour), the day (how the sessions stand, checks, tasks, GitHub Actions minutes,
+what is live), or one of three lists: **Live** (each session that runs, on which computer, since when,
+how far), **Tasks** (the ones in progress) and **Handoffs** (what waits between the computers). The
+pressed view takes the place of the one shown, so the chat does not fill up. **Refresh** draws it again.
+`/live`, `/tasks` and `/handoffs` open the lists as commands.
+
+When something new needs a look (the watcher stopped, the brain is not on GitHub, a check failed) the
+bot says so by itself, once: not again for 12 hours, six messages a day at most, and not at all after
+`/alerts off`.
+
+## Ask and tell
+
+The chat can ask a computer and tell it what to do:
+
+| In the chat | What happens |
+|---|---|
+| plain words, or `/ask what did I ship today` | the AI app of a computer that is on (OpenCode) answers from the brain. It is told to change nothing |
+| `/do pull the repos and say what changed` | the bot asks back with a **Run on ...** button; after the press that computer's AI app carries it out and says what it did |
+| `/run` | one button for each command listed on a computer that is on; a press starts it and its last lines come back |
+| `mac ...`, `/ask asus ...`, `/do mac ...` | a computer's short name first picks the computer |
+
+The bot answers at once ("Asked Mac. Its answer comes here"), changes that line when the computer
+starts ("Mac is on it since 21:12"), and sends the answer as a reply to your message. A computer looks
+for what waits once a minute. What no computer fetched within 30 minutes is dropped, and the chat is told.
+
+**A computer takes nothing until its owner says so on that computer:**
+
+```
+cairn telegram allow ask          # questions
+cairn telegram allow ask do       # and orders
+cairn telegram allow none         # nothing again (the default)
+cairn telegram action add sync -- git -C ~/notes pull     # a command /run may start; the chat sees its name only
+cairn telegram action remove sync
+```
+
+This is the owner's switch because of what it means: whoever holds the paired Telegram chat can then
+make that computer act. The Worker only keeps a request until the computer fetches it; it cannot make a
+computer do anything the computer was not told to take, and a computer that was let in with a key of
+its own can fetch only its own requests. An order runs with the same rules as work one computer leaves
+for another (no mail to other people, no payments, nothing deleted or published unless the words say so).
 
 The bot lives on a Worker, not on a computer, for two reasons: office networks often block Telegram, and
 a computer that is off cannot report that it is off. Each computer hands its own figures to the Worker
 (when something changed, and at least every half hour); the Worker draws and sends. A computer that has
 not reported for 75 minutes is shown as quiet, with since when: off, asleep or Cairn closed.
 
-What leaves a computer: session titles, counts, times, its load and the state of the app. No note
-bodies, log lines, file names or paths. The Worker's KV store keeps the latest figures of each computer
+What leaves a computer: session titles, the titles of tasks in progress and of what waits between the
+computers, counts, times, its load and the state of the app; and the answer to what the chat asked of it.
+No note bodies, log lines, file names or paths otherwise. The Worker's KV store keeps the latest figures of each computer
 only, and sends them to the one chat you paired. Nothing is sent until you set a bot up.
 
 **Live for juw12:** `https://cairn-telegram.juwenmondial.workers.dev` (config in `wrangler.telegram.toml`).
@@ -128,9 +166,11 @@ computer).
 | `POST /profile` | the first computer | write the bot's profile again, photo included |
 | `GET /picture?view=all\|day\|<computer>` | the first computer | the PNG that view would send |
 | `GET /state` | a computer | bot name, paired or not, which computers report and since when, who is waiting. Never the token |
+| `GET /jobs?machine=` | a computer | what the chat asked of it and it has not answered: `{jobs: [{id, kind, text, at}]}`. A computer with a key of its own gets its own only |
+| `POST /jobs/taken`, `POST /jobs/done` | the computer that was asked | `{id}` it started; `{id, ok, text}` its answer, sent to the chat once |
 | `POST /off` | the first computer | removes the webhook and deletes the token, the chat and every status |
-| `POST /hook` | Telegram (secret header) | `/start <code>` pairs a chat; `/status`, `/today`, `/help` and the buttons answer the paired chat only |
-| cron, hourly | Cloudflare | sends the day's report once the chosen hour has come; writes the profile when the Worker carries a newer one |
+| `POST /hook` | Telegram (secret header) | `/start <code>` pairs a chat; the commands, a question in plain words and the buttons answer the paired chat only |
+| cron, hourly | Cloudflare | sends the day's report once the chosen hour has come; writes the profile when the Worker carries a newer one; drops what no computer fetched |
 | anything else | nobody | 404; a wrong or missing key gets 403 |
 
 Strangers who find the bot get no status: only the paired chat is answered, and a button pressed
@@ -147,4 +187,5 @@ first: Telegram's (or the next hour's) second try finds the mark and answers in 
 buttons. A picture Telegram refuses falls back to words in the same request.
 
 Tested by `tests/test_telegram.py` (runs the Worker in a real browser against a fake Telegram and a fake
-KV store, and opens every picture it draws).
+KV store, and opens every picture it draws). `bun worker/transcript.mjs` prints a made-up evening with the
+bot, what the chat sends and what it answers, to read a change as its user would.

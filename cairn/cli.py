@@ -927,10 +927,42 @@ def cmd_telegram(brain: Brain, args) -> int:
             print(f"\"{answer['added']}\" reports to the bot from now on." if action == "add" else f"Took {answer.get('removed', args.token)} out of the report.")
             return 0
         if action == "push":
+            telegram.jobs_pass(brain)  # what the chat asked of this computer, first: it should not wait for a slow reading
             result = telegram.push(brain)
             if not result.get("sent") and result.get("why") not in ("waiting", "unchanged", "not set up"):
                 print(f"Not handed over: {result.get('why')}", file=sys.stderr)
                 return 1
+            return 0
+        if action == "work":
+            print(telegram.work(brain, args.token or ""))
+            return 0
+        if action == "allow":
+            kinds = [word for word in [args.token, *args.rest] if word]
+            if not kinds:
+                takes = telegram.allowed()
+                print("The chat may ask of this computer: " + (", ".join(takes) if takes else "nothing") + ".")
+                print("Change it: cairn telegram allow ask do   (ask: questions, answered without changing anything; do: orders, after a press on Run)   or: cairn telegram allow none")
+                return 0
+            takes = telegram.allow(kinds)
+            print("The chat may now " + (" and ".join({"ask": "ask this computer questions", "do": "have it do things"}[kind] for kind in takes) if takes else "ask nothing of this computer") + ".")
+            if takes:
+                print("Whoever holds the paired Telegram chat can make this computer act. Take it back with: cairn telegram allow none")
+            return 0
+        if action == "action":
+            verb = args.token or "list"
+            if verb == "add" and args.rest:
+                listed = telegram.set_action(args.rest[0], args.rest[1:])
+            elif verb == "remove" and args.rest:
+                listed = telegram.set_action(args.rest[0], None)
+            elif verb == "list":
+                listed = telegram.actions()
+            else:
+                print("Usage: cairn telegram action add NAME -- COMMAND ...  |  cairn telegram action remove NAME  |  cairn telegram action", file=sys.stderr)
+                return 2
+            for name, words in sorted(listed.items()):
+                print(f"  {name}: {' '.join(words)}")
+            if not listed:
+                print("No command is listed: /run in the chat offers nothing from this computer.")
             return 0
         if action == "profile":
             done = telegram.profile()
@@ -1096,12 +1128,15 @@ def build_parser() -> argparse.ArgumentParser:
     telegram_parser = sub.add_parser(
         "telegram",
         help="a Telegram bot that reports Cairn's status from every computer, once a day and on /status",
-        description="setup <bot token> | join --worker URL | add NAME | remove NAME | show | push | send | profile | status | off. "
+        description="setup <bot token> | join --worker URL | add NAME | remove NAME | show | push | send | profile | allow ask do | "
+                    "action add NAME -- COMMAND | status | off. "
                     "The bot runs on worker/cairn-telegram.js.",
     )
     telegram_parser.add_argument("telegram_action", nargs="?", default="status",
-                                 choices=["setup", "join", "add", "remove", "show", "push", "send", "profile", "status", "off"])
-    telegram_parser.add_argument("token", nargs="?", help="setup: the bot token @BotFather gave you; add, remove: the computer's name")
+                                 choices=["setup", "join", "add", "remove", "show", "push", "send", "profile", "allow", "action", "work", "status", "off"])
+    telegram_parser.add_argument("token", nargs="?", help="setup: the bot token @BotFather gave you; add, remove: the computer's name; "
+                                                           "allow: ask, do or none; action: add, remove or nothing to list")
+    telegram_parser.add_argument("rest", nargs="*", help="allow: more of ask, do; action add NAME -- COMMAND ...")
     telegram_parser.add_argument("--worker", default="", help="setup, join: the Worker's address, https://cairn-telegram.<you>.workers.dev")
     telegram_parser.add_argument("--key", default="", help="setup: the CAIRN_KEY secret the Worker was deployed with")
     telegram_parser.add_argument("--hour", type=int, default=None, help="setup: hour of the daily report, 0-23 (default 21)")
