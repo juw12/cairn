@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cairn import machine, relay, telegram, watch
+from cairn import handoff, machine, relay, runner, telegram, watch
 from cairn.brain import Brain
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -206,6 +206,25 @@ class StatusTest(unittest.TestCase):
         self.write("sessions/2026-11-13-d.md", text)
         found = self.facts()
         self.assertEqual((found["today"]["sessions"], found["mine"]["sessions"], found["liveNow"], found["mine"]["live"]), (3, 2, 2, 1))
+
+    def test_what_is_live_in_progress_and_waiting_between_computers_is_named(self):
+        self.write("sessions/2026-11-13-a.md", session(
+            "Add dark mode to the settings page", "live", "2026-11-13T09:00",
+            ["- 09:00 start: Add dark mode", "- 09:10 note: [20%] the switch", "- 09:20 note: [45%] the colours"]))
+        self.write("sessions/2026-11-12-e.md", session("Long work", "live", "2026-11-12T22:00", ["- 22:00 start: x"]).replace(
+            "type: session", "type: session\nmachine: MacBook Pro 15,4"))
+        (self.brain.dir / "handoffs").mkdir()
+        handoff.send(self.brain, "Deploy the Worker again", "private words of the handoff", to=["MacBook Pro 15,4"], now=self.now)
+        found = self.facts()
+        self.assertEqual(found["sessions"], [
+            {"t": "Add dark mode to the settings page", "pc": "Laptop", "at": "09:00", "p": 45},
+            {"t": "Long work", "pc": "Mac", "at": "12 Nov", "p": None},
+        ])
+        self.assertEqual(found["doing"], ["Doing"])
+        self.assertEqual((found["handoffs"], found["handoffsOpen"]),
+                         ([{"t": "Deploy the Worker again", "from": "Laptop", "to": "Mac", "state": "waiting"}], 1))
+        self.assertNotIn("private words of the handoff", json.dumps(found))
+        self.assertNotIn("can", found)  # this computer takes nothing from the chat until its owner says so
 
     def test_a_quiet_day_says_so(self):
         found = telegram.facts(self.brain, APP, dt.datetime(2026, 11, 20, 9, 0), load=LOAD)
@@ -403,6 +422,150 @@ class HandOverTest(unittest.TestCase):
         self.assertEqual(telegram.push(self.brain, call=worker)["why"], "not set up")
 
 
+class JobsTest(unittest.TestCase):
+    """What the chat asks of this computer: only what was switched on here, and each thing once."""
+
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.root = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"CAIRN_HOME": self.home.name, "CAIRN_DEVICE": "Laptop"})
+        self.env.start()
+        self.brain = Brain(self.root.name, None)
+        self.brain.dir.mkdir(parents=True, exist_ok=True)
+        self.busy = mock.patch.object(runner, "busy", return_value=False)
+        self.busy.start()
+        self.program = mock.patch.object(runner, "program", return_value="/usr/bin/opencode")
+        self.program.start()
+        self.busy_file = mock.patch.object(runner, "_busy_file", return_value=Path(self.home.name) / "runner.busy")
+        self.busy_file.start()
+        telegram.join("https://cairn-telegram.example.workers.dev")
+        self.now = time.time()
+
+    def tearDown(self):
+        for patch in (self.busy_file, self.program, self.busy, self.env):
+            patch.stop()
+        self.home.cleanup()
+        self.root.cleanup()
+
+    def job(self, kind="ask", text="what is open", job_id="0a1b2c3d", age_minutes=0):
+        return {"id": job_id, "kind": kind, "text": text, "at": (self.now - age_minutes * 60) * 1000}
+
+    def test_nothing_is_allowed_until_the_owner_says_so_on_the_computer(self):
+        worker = FakeWorker({"/jobs?machine=Laptop": (200, {"jobs": [self.job()]})})
+        started = []
+        self.assertEqual(telegram.allowed(), [])
+        self.assertEqual(telegram.jobs_pass(self.brain, call=worker, start=lambda brain, job: started.append(job) or True), [])
+        self.assertEqual(worker.calls, [])  # not even asked for
+        self.assertEqual(telegram.carry_out(self.brain, self.job())[0], False)
+        self.assertIn("cairn telegram allow ask", telegram.carry_out(self.brain, self.job())[1])
+        with self.assertRaises(telegram.TelegramError):
+            telegram.allow(["everything"])
+        self.assertEqual(telegram.allow(["ask", "do"]), ["ask", "do"])
+        self.assertEqual(telegram.allowed(), ["ask", "do"])
+        self.assertEqual(telegram.allow(["none"]), [])
+        self.assertEqual(telegram.allowed(), [])
+
+    def test_a_listed_command_is_what_run_may_start(self):
+        with self.assertRaises(telegram.TelegramError):
+            telegram.set_action("Format Disk!", ["rm"])
+        with self.assertRaises(telegram.TelegramError):
+            telegram.set_action("sync", [])
+        telegram.set_action("sync", ["git", "-C", "/notes", "pull"])
+        self.assertEqual((telegram.actions(), telegram.allowed()), ({"sync": ["git", "-C", "/notes", "pull"]}, ["run"]))
+        with mock.patch.object(telegram, "read_load", return_value=dict(LOAD)):
+            found = telegram.facts(self.brain, APP)
+        self.assertEqual((found["can"], found["actions"]), (["run"], ["sync"]))
+        self.assertNotIn("/notes", json.dumps(found))  # the command itself stays on the computer: the chat sees its name
+        ran = []
+
+        def shell(command, **options):
+            ran.append((command, options["timeout"]))
+            return mock.Mock(returncode=0, stdout="Already up to date.\n", stderr="")
+
+        self.assertEqual(telegram.carry_out(self.brain, self.job("run", "sync"), shell=shell), (True, "Already up to date."))
+        self.assertEqual(ran, [(["git", "-C", "/notes", "pull"], 600)])
+        self.assertEqual(telegram.carry_out(self.brain, self.job("run", "rm -rf"), shell=shell)[0], False)  # only a name on the list
+        failed = lambda command, **options: mock.Mock(returncode=3, stdout="", stderr="no network")  # noqa: E731
+        self.assertEqual(telegram.carry_out(self.brain, self.job("run", "sync"), shell=failed), (False, "ended with code 3\nno network"))
+        telegram.set_action("sync", None)
+        self.assertEqual(telegram.allowed(), [])
+
+    def test_each_job_is_started_once(self):
+        telegram.allow(["ask"])
+        telegram.set_action("sync", ["true"])
+        waiting = [self.job(), self.job("run", "sync", "11111111"), {"id": "../../x", "kind": "ask", "text": "odd"}]
+        worker = FakeWorker({"/jobs?machine=Laptop": (200, {"jobs": waiting})})
+        started = []
+        start = lambda brain, job: started.append(job["id"]) or True  # noqa: E731
+        self.assertEqual(telegram.jobs_pass(self.brain, call=worker, start=start), ["0a1b2c3d", "11111111"])
+        self.assertEqual(telegram.jobs_pass(self.brain, call=worker, start=start), [])  # the Worker's list was read a moment late
+        self.assertEqual(started, ["0a1b2c3d", "11111111"])
+        self.assertEqual(sorted(json.loads(telegram.jobs_path().read_text())), ["0a1b2c3d", "11111111"])
+
+    def test_a_question_waits_while_the_ai_app_is_at_other_work_and_a_command_does_not(self):
+        telegram.allow(["ask"])
+        telegram.set_action("sync", ["true"])
+        worker = FakeWorker({"/jobs?machine=Laptop": (200, {"jobs": [self.job(), self.job("run", "sync", "11111111")]})})
+        started = []
+        start = lambda brain, job: started.append(job["id"]) or True  # noqa: E731
+        with mock.patch.object(runner, "busy", return_value=True):
+            telegram.jobs_pass(self.brain, call=worker, start=start)
+        self.assertEqual(started, ["11111111"])
+        telegram.jobs_pass(self.brain, call=worker, start=start)
+        self.assertEqual(started, ["11111111", "0a1b2c3d"])
+
+    def test_a_question_is_answered_without_changing_anything_and_an_order_is_carried_out(self):
+        telegram.allow(["ask", "do"])
+        runs = []
+
+        def run(agent, where, title, text, folder, minutes):
+            runs.append((agent, where, title, text, folder, minutes))
+            return "Two things are open.", ""
+
+        self.assertEqual(telegram.carry_out(self.brain, self.job(), run=run), (True, "Two things are open."))
+        agent, where, title, text, folder, minutes = runs[0]
+        self.assertEqual((agent, where, title, folder, minutes), ("opencode", "/usr/bin/opencode", "Telegram: what is open", self.brain.dir.parent, 15))
+        self.assertIn("change nothing", text)
+        self.assertIn(str(self.brain.dir), text)
+        self.assertTrue(text.endswith("What he wrote:\nwhat is open"))
+        telegram.carry_out(self.brain, self.job("do", "pull the repos"), run=run)
+        self.assertEqual(runs[1][5], runner.RUN_MINUTES)
+        self.assertNotIn("change nothing", runs[1][3])
+        self.assertIn("do not send mail or messages to other people", runs[1][3])
+        self.assertFalse((Path(self.home.name) / "runner.busy").exists())  # the mark that holds other work back is taken off again
+
+    def test_what_went_wrong_is_said_and_a_long_answer_is_cut(self):
+        telegram.allow(["ask"])
+        self.assertEqual(telegram.carry_out(self.brain, self.job(age_minutes=31), run=None),
+                         (False, "this was asked more than 30 minutes ago, so it was not started."))
+        stopped = lambda *args: ("half an answer", "it was stopped after 15 minutes, the limit for one piece of work")  # noqa: E731
+        went_well, said = telegram.carry_out(self.brain, self.job(), run=stopped)
+        self.assertEqual((went_well, said.splitlines()[0]), (False, "the AI app did not finish: it was stopped after 15 minutes, the limit for one piece of work"))
+        self.assertIn("half an answer", said)
+        went_well, said = telegram.carry_out(self.brain, self.job(), run=lambda *args: ("x" * 9000, ""))
+        self.assertEqual((went_well, len(said) < 6600, said.endswith("(2500 more characters were cut)")), (True, True, True))
+        with mock.patch.object(runner, "program", return_value=""):
+            self.assertIn("is not installed", telegram.carry_out(self.brain, self.job())[1])
+
+    def test_the_answer_is_handed_in_and_a_cancelled_job_is_not_started(self):
+        telegram.allow(["ask"])
+        telegram.spool_dir().mkdir(parents=True)
+        spool = telegram.spool_dir() / "0a1b2c3d.json"
+        spool.write_text(json.dumps(self.job()), encoding="utf-8")
+        worker = FakeWorker()
+        line = telegram.work(self.brain, "0a1b2c3d", call=worker, run=lambda *args: ("Two things are open.", ""))
+        self.assertEqual(line, "done: Two things are open.")
+        self.assertEqual([call[1] for call in worker.calls], ["/jobs/taken", "/jobs/done"])
+        self.assertEqual(worker.calls[1][2], {"id": "0a1b2c3d", "machine": "Laptop", "ok": True, "text": "Two things are open."})
+        self.assertFalse(spool.exists())
+        spool.write_text(json.dumps(self.job()), encoding="utf-8")
+        gone = FakeWorker({"/jobs/taken": (404, {"error": "no_such_job"})})
+        ran = []
+        self.assertIn("cancelled", telegram.work(self.brain, "0a1b2c3d", call=gone, run=lambda *args: ran.append(1) or ("x", "")))
+        self.assertEqual((ran, [call[1] for call in gone.calls], spool.exists()), ([], ["/jobs/taken"], False))
+        self.assertEqual(telegram.work(self.brain, "ffffffff", call=worker), "no such job waits here")
+
+
 HARNESS = """
 async ([source, steps, key]) => {
   const address = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -436,9 +599,17 @@ async ([source, steps, key]) => {
       }
       sent.push({ url, method, body });
       const refused = [].concat(step.refuse || []).includes(method);
-      const result = { username: "cairn_status_bot", id: 77, url: "https://cairn-telegram.example.workers.dev/hook", total_count: step.photos || 0 };
+      const result = { username: "cairn_status_bot", id: 77, message_id: 500, url: "https://cairn-telegram.example.workers.dev/hook", total_count: step.photos || 0 };
       return new Response(JSON.stringify(refused ? { ok: false, description: step.description || "" } : { ok: true, result }));
     };
+    if (step.fix) {
+      // ids are random: the test names the last job, so its later steps can speak of it
+      const held = JSON.parse(kept.get("jobs"));
+      held[held.length - 1].id = step.fix;
+      kept.set("jobs", JSON.stringify(held));
+      results.push({});
+      continue;
+    }
     if (step.forget) {
       kept.delete(step.forget);
       results.push({});
@@ -510,6 +681,12 @@ def figures(name, short, **over):
         "week": [{"d": day, "m": 60 * at} for at, day in enumerate(["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"])],
         "github": {"used": 42, "limit": 2000, "pct": 2, "resets": "2026-12-01", "level": "ok"},
         "use": {"screen": 164, "hours": [0] * 8 + [29, 32, 10, 16, 35] + [0] * 11},
+        "sessions": [{"t": "Add dark mode <to> the settings page", "pc": "ASUS", "at": "09:00", "p": 40},
+                     {"t": "Fix the GPX import", "pc": "Mac", "at": "12 Nov", "p": None}],
+        "doing": ["Ship the importer"],
+        "handoffs": [{"t": "Deploy the Worker again", "from": "Mac", "to": "ASUS", "state": "picked up"},
+                     {"t": "Check the phone page", "from": "ASUS", "to": "Mac", "state": "waiting"}],
+        "handoffsOpen": 3,
         "problems": [], "alerts": [],
     }
     found.update(over)
@@ -531,6 +708,23 @@ MAC = hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, mine={"sessions": 2
 JOIN = {"method": "POST", "path": "/join", "body": {"machine": "MacBook Pro 15,4", "short": "Mac", "key": MAC_MARK}, "now": T0}
 LET_IN = button(42, f"j:{MAC_CODE}:{MAC_ID}", photo=False)
 TWO = [SETUP, ASUS, PAIR, JOIN, LET_IN, MAC]  # a bot, a paired chat and two computers that report
+# The same two, where the owner switched on what the chat may ask: the Mac everything, the ASUS questions only.
+ABLE = [SETUP, hand_over("ASUS EXPERTBOOK P5405CSA", "ASUS", can=["ask"]), PAIR, JOIN, LET_IN,
+        hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, now=T0 + MINUTE, can=["ask", "do", "run"], actions=["sync", "pull-repos"])]
+LATER = T0 + 2 * MINUTE
+
+
+def said(chat, text, message_id, now=LATER):
+    return {"method": "POST", "path": "/hook", "headers": HOOK, "now": now,
+            "body": {"message": {"message_id": message_id, "chat": {"id": chat}, "text": text}}}
+
+
+def jobs(headers=MAC_AUTH, machine="", now=LATER):
+    return {"method": "GET", "path": "/jobs" + (f"?machine={machine}" if machine else ""), "headers": headers, "now": now}
+
+
+def moved(step, job, headers=MAC_AUTH, now=LATER, **body):
+    return {"method": "POST", "path": "/jobs/" + step, "headers": headers, "now": now, "body": {"id": job, **body}}
 PROFILE_CALLS = ["getWebhookInfo", "setWebhook", "setMyCommands", "setMyShortDescription", "setMyDescription",
                  "setChatMenuButton", "getMe", "getUserProfilePhotos", "setMyProfilePhoto"]
 
@@ -592,13 +786,15 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(hook["secret_token"], HOOK["X-Telegram-Bot-Api-Secret-Token"])
         self.assertEqual(hook["allowed_updates"], ["message", "callback_query"])  # button presses come as callback queries
         self.assertEqual(state["body"], {"bot": "cairn_status_bot", "paired": False, "waiting": True, "at": None, "hour": 21,
-                                         "sent": "", "computers": [], "asking": [], "profile": 1})
+                                         "sent": "", "computers": [], "asking": [], "profile": 2})
         self.assertNotIn(TOKEN, json.dumps(state["body"]))
 
     def test_the_profile_says_what_the_bot_does_and_gives_it_the_apps_icon(self):
         setup = self.run_steps([SETUP])["results"][0]
         by_method = {call["method"]: call["body"] for call in setup["sent"][2:]}
-        self.assertEqual([entry["command"] for entry in by_method["setMyCommands"]["commands"]], ["status", "today", "help"])
+        commands = by_method["setMyCommands"]["commands"]
+        self.assertEqual([entry["command"] for entry in commands], ["status", "today", "live", "tasks", "handoffs", "ask", "do", "run", "alerts", "help"])
+        self.assertTrue(all(3 <= len(entry["description"]) <= 256 for entry in commands))
         self.assertLessEqual(len(by_method["setMyShortDescription"]["short_description"]), 120)  # Telegram's limits
         self.assertLessEqual(len(by_method["setMyDescription"]["description"]), 512)
         self.assertIn("/status", by_method["setMyDescription"]["description"])
@@ -656,7 +852,7 @@ class WorkerTest(unittest.TestCase):
                               {"daily": True, "now": T0 + 2 * HOUR}, {"daily": True, "now": T0 + 26 * HOUR}])
         asked, other, due, next_day = out["results"][3:]
         self.assertEqual(asked["sent"][0]["body"]["text"], "All good.\n\nAs of 19:00.")
-        self.assertIn("Send /status", other["sent"][0]["body"]["text"])
+        self.assertIn("Every computer is quiet", other["sent"][0]["body"]["text"])  # plain words are a question, and nobody can take it
         self.assertEqual(due["sent"][0]["body"]["text"], "All good.\n\nAs of 19:00.")
         self.assertTrue(next_day["sent"][0]["body"]["text"].startswith("Cairn has been quiet since 2026-11-13 19:00 (26 h ago)"))
 
@@ -750,7 +946,7 @@ class WorkerTest(unittest.TestCase):
             "<b>Mac</b> on, light load, 2 sessions, 1 live",
             "<b>Today</b> 5 sessions, 2 shipped, 2h 47m",
         ])
-        self.assertEqual(labels(body["reply_markup"]), [["ASUS", "Mac", "Today"], ["Refresh"]])
+        self.assertEqual(labels(body["reply_markup"]), [["ASUS", "Mac", "Today"], ["Live", "Tasks", "Handoffs"], ["Refresh"]])
         self.assertEqual(body["reply_markup"]["inline_keyboard"][0][1]["callback_data"], "v:" + MAC_ID)
 
     def test_a_button_puts_another_view_in_the_place_of_the_one_shown(self):
@@ -765,13 +961,13 @@ class WorkerTest(unittest.TestCase):
         caption = edit["media"]["caption"].splitlines()
         self.assertEqual(caption[:3], ["<b>MacBook Pro 15,4</b>", "On, as of 19:00", "Light load: processor 45%, memory 40%, plugged in 100%"])
         self.assertIn("Cairn app closed (5ba5fd8) · brain in sync with GitHub · watcher off, the app is closed", caption)
-        self.assertEqual(labels(edit["reply_markup"]), [["Overview", "ASUS", "Today"], ["Refresh"]])
+        self.assertEqual(labels(edit["reply_markup"]), [["Overview", "ASUS", "Today"], ["Live", "Tasks", "Handoffs"], ["Refresh"]])
         today = day["sent"][1]["body"]["media"]["caption"]
         self.assertIn("5 AI sessions: 2 shipped, 1 partial, 1 done, 1 live", today)
         self.assertIn("Live: Add dark mode &lt;to&gt; the settings page; Fix the GPX import", today)  # a title cannot break the markup
         self.assertIn("Tasks: 17 to do, 1 in progress", today)
         self.assertIn("GitHub Actions: 42 of 2,000 free minutes (2%)", today)
-        self.assertEqual(labels(day["sent"][1]["body"]["reply_markup"]), [["Overview", "ASUS", "Mac"], ["Refresh"]])
+        self.assertEqual(labels(day["sent"][1]["body"]["reply_markup"]), [["Overview", "ASUS", "Mac"], ["Live", "Tasks", "Handoffs"], ["Refresh"]])
         self.assertTrue(overview["sent"][1]["body"]["media"]["caption"].startswith("<b>Cairn · Fri 13 Nov</b>"))
         self.assertEqual(stranger["sent"], [])
         self.assertEqual([call["method"] for call in no_photo["sent"]], ["answerCallbackQuery", "sendPhoto"])  # nothing to put it in place of
@@ -853,7 +1049,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(words_only["result"]["sent"], True)
         fallback = words_only["sent"][1]["body"]
         self.assertTrue(fallback["text"].startswith("<b>Cairn · Fri 13 Nov</b>"))
-        self.assertEqual(labels(fallback["reply_markup"]), [["ASUS", "Mac", "Today"], ["Refresh"]])
+        self.assertEqual(labels(fallback["reply_markup"]), [["ASUS", "Mac", "Today"], ["Live", "Tasks", "Handoffs"], ["Refresh"]])
         self.assertFalse(failed["result"]["sent"])
         self.assertEqual(retried["result"]["sent"], True)  # tried again the next hour
         self.assertEqual([call["method"] for call in retried["sent"]], ["sendMessage"])  # and in words: see the next test
@@ -869,18 +1065,185 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual([call["method"] for call in first["sent"]], ["sendPhoto"])
         self.assertEqual([call["method"] for call in again["sent"]], ["sendMessage"])
         self.assertTrue(again["sent"][0]["body"]["text"].startswith("<b>Cairn · Fri 13 Nov</b>"))
-        self.assertEqual(labels(again["sent"][0]["body"]["reply_markup"]), [["ASUS", "Mac", "Today"], ["Refresh"]])
+        self.assertEqual(labels(again["sent"][0]["body"]["reply_markup"]), [["ASUS", "Mac", "Today"], ["Live", "Tasks", "Handoffs"], ["Refresh"]])
         self.assertEqual([call["method"] for call in press["sent"]], ["answerCallbackQuery", "editMessageMedia"])
         self.assertEqual([call["method"] for call in press_again["sent"]], ["answerCallbackQuery", "sendMessage"])
         self.assertEqual([call["method"] for call in another["sent"]], ["sendPhoto"])
 
     def test_the_other_commands(self):
-        out = self.run_steps([*TWO, message(42, "/today"), message(42, "/help"), message(42, "hello"), message(666, "/help")])
+        out = self.run_steps([*TWO, message(42, "/today"), message(42, "/help"), message(42, "/nonsense"), message(666, "/help")])
         today, help_, other, stranger = out["results"][len(TWO):]
         self.assertTrue(today["sent"][0]["body"]["caption"].startswith("<b>Today · Fri 13 Nov</b>"))
         self.assertIn("/status every computer at a glance", help_["sent"][0]["body"]["text"])
-        self.assertIn("Send /status", other["sent"][0]["body"]["text"])
+        self.assertIn("cairn telegram allow ask do", help_["sent"][0]["body"]["text"])
+        self.assertLess(len(help_["sent"][0]["body"]["text"]), 1200)
+        self.assertIn("/help lists what I take", other["sent"][0]["body"]["text"])
         self.assertEqual(stranger["sent"], [])
+
+    def test_the_lists_live_tasks_and_handoffs(self):
+        picture = lambda view: {"method": "GET", "path": "/picture?view=" + view, "headers": AUTH, "now": T0 + MINUTE}  # noqa: E731
+        out = self.run_steps([*TWO, message(42, "/live"), message(42, "/tasks"), message(42, "/handoffs"), button(42, "v:hand"),
+                              picture("live"), picture("tasks"), picture("hand")])
+        live, tasks, handoffs, pressed, *pictures = out["results"][len(TWO):]
+        self.assertEqual(live["sent"][0]["method"], "sendPhoto")
+        self.assertEqual(live["sent"][0]["body"]["caption"].splitlines(), [
+            "<b>Live now</b> · 2 sessions",
+            "ASUS, since 09:00, 40%: Add dark mode &lt;to&gt; the settings page",
+            "Mac, since 12 Nov: Fix the GPX import",
+        ])
+        self.assertEqual(labels(live["sent"][0]["body"]["reply_markup"]), [["Overview", "ASUS", "Mac", "Today"], ["Tasks", "Handoffs"], ["Refresh"]])
+        self.assertEqual(tasks["sent"][0]["body"]["caption"].splitlines(), ["<b>Tasks</b> · 17 to do, 1 in progress", "in progress: Ship the importer"])
+        self.assertEqual(handoffs["sent"][0]["body"]["caption"].splitlines(), [
+            "<b>Between computers</b> · 3 open",
+            "Mac to ASUS, picked up: Deploy the Worker again",
+            "ASUS to Mac, waiting: Check the phone page",
+            "+1 more",
+        ])
+        self.assertEqual(pressed["sent"][1]["method"], "editMessageMedia")  # a list takes the place of the view shown, like the others
+        for result in pictures:
+            self.assertEqual((result["png"]["head"], result["png"]["opened"][0]), ([137, 80, 78, 71], 800))
+
+    def test_a_question_goes_to_a_computer_and_its_answer_comes_back_to_the_chat(self):
+        out = self.run_steps([*ABLE, said(42, "what did I ship today?", 70), jobs(AUTH, "ASUS EXPERTBOOK P5405CSA"), jobs()])
+        asked, for_asus, for_mac = out["results"][len(ABLE):]
+        self.assertEqual([call["method"] for call in asked["sent"]], ["sendMessage"])
+        note = asked["sent"][0]["body"]
+        self.assertEqual(note["text"], "Asked Mac. It fetches this within a minute or two, and its answer comes here. Dropped at 19:32 if it does not fetch it.")  # the computer heard from last
+        self.assertEqual(note["reply_parameters"]["message_id"], 70)
+        self.assertEqual(labels(note["reply_markup"]), [["Cancel"]])
+        self.assertEqual(for_asus["body"], {"jobs": []})
+        (job,) = for_mac["body"]["jobs"]
+        self.assertEqual((job["kind"], job["text"]), ("ask", "what did I ship today?"))
+
+        out = self.run_steps([*ABLE, said(42, "what did I ship today?", 70), jobs()])
+        job = out["results"][-1]["body"]["jobs"][0]["id"]
+        # the steps above are run again, so the job has another id: move this one
+        steps = [*ABLE, said(42, "what did I ship today?", 70)]
+        flow = self.run_flow(steps, lambda found: [
+            moved("taken", found, offset=WIB), moved("done", found, ok=True, text="Two things: the importer and the dark mode."),
+            moved("done", found, ok=True, text="again"), jobs(), moved("done", found, headers=AUTH, machine="ASUS EXPERTBOOK P5405CSA", text="not mine"),
+        ])
+        taken, done, twice, after, other = flow
+        self.assertEqual([call["method"] for call in taken["sent"]], ["editMessageText"])
+        self.assertEqual(taken["sent"][0]["body"]["text"], "Mac is on it since 19:02.")
+        self.assertNotIn("reply_markup", taken["sent"][0]["body"])  # Cancel is gone once it runs
+        answer = done["sent"][0]["body"]
+        self.assertEqual((answer["chat_id"], answer["text"], answer["reply_parameters"]["message_id"]),
+                         (42, "Mac:\nTwo things: the importer and the dark mode.", 70))
+        self.assertEqual((twice["status"], twice["sent"]), (404, []))  # an answer is handed in once
+        self.assertEqual(after["body"], {"jobs": []})
+        self.assertEqual((other["status"], other["sent"]), (404, []))  # and only by the computer that was asked
+        self.assertTrue(job)
+
+    def run_flow(self, steps, then):
+        """Run `steps`, read the id of the job the last of them left, and run the steps `then(id)` gives after them."""
+        found = json.loads(self.run_steps(steps)["kept"]["jobs"])[-1]["id"]
+        # ids are random: the same steps are run once more with a fixed one
+        fixed = self.run_steps([*steps, {"fix": found}, *then(found)])
+        return fixed["results"][len(steps) + 1:]
+
+    def test_a_question_can_name_its_computer_and_says_why_when_one_cannot_take_it(self):
+        out = self.run_steps([*ABLE, said(42, "/ask asus: is the app running", 71), said(42, "/do asus restart the app", 72),
+                              said(42, "/ask", 73), said(666, "what is open", 74), jobs(AUTH, "ASUS EXPERTBOOK P5405CSA"),
+                              said(42, "mac what is open", 75, now=T0 + 3 * HOUR)])
+        named, refused, empty, stranger, for_asus, quiet = out["results"][len(ABLE):]
+        self.assertEqual(named["sent"][0]["body"]["text"], "Asked ASUS. It fetches this within a minute or two, and its answer comes here. Dropped at 19:32 if it does not fetch it.")
+        self.assertEqual(refused["sent"][0]["body"]["text"], "ASUS does not take orders from Telegram. On that computer: cairn telegram allow do\nMac can: begin with its name, mac ...")
+        self.assertIn("Ask what?", empty["sent"][0]["body"]["text"])
+        self.assertEqual(stranger["sent"], [])
+        self.assertEqual([job["text"] for job in for_asus["body"]["jobs"]], ["is the app running"])
+        self.assertEqual(quiet["sent"][0]["body"]["text"], "Mac is quiet since 19:01 (asleep, off, or Cairn closed), so it cannot take this now. Try again when /status shows it on.")
+        later = self.run_steps([*ABLE, hand_over("ASUS EXPERTBOOK P5405CSA", "ASUS", now=T0 + 3 * HOUR, can=["ask"]), said(42, "/do tidy up", 77, now=T0 + 3 * HOUR)])
+        self.assertEqual(later["results"][-1]["sent"][0]["body"]["text"],
+                         "Mac would take this but is quiet (asleep, off, or Cairn closed), and ASUS does not take orders. Try again when it is on.")
+        nobody = self.run_steps([*TWO, said(42, "what is open", 76, now=T0 + MINUTE)])["results"][-1]
+        self.assertEqual(nobody["sent"][0]["body"]["text"], "No computer takes questions from Telegram yet. On one of them: cairn telegram allow ask")
+        self.assertNotIn("jobs", self.run_steps([*TWO, said(42, "what is open", 76, now=T0 + MINUTE)])["kept"])
+
+    def test_an_order_waits_for_a_press_on_run(self):
+        steps = [*ABLE, said(42, "/do pull the repos and say what changed", 80)]
+        out = self.run_steps([*steps, jobs()])
+        asked, before = out["results"][len(ABLE):]
+        ask = asked["sent"][0]["body"]
+        self.assertEqual(ask["text"], "Have a computer do this?\n\u201cpull the repos and say what changed\u201d")
+        self.assertEqual(labels(ask["reply_markup"]), [["Run on Mac"], ["Cancel"]])  # the ASUS takes questions only
+        self.assertEqual(before["body"], {"jobs": []})  # nothing starts on a slip of the thumb
+        flow = self.run_flow(steps, lambda found: [
+            button(666, f"g:{found}:{MAC_ID}", photo=False, now=LATER), button(42, f"g:{found}:{ASUS_ID}", photo=False, now=LATER),
+            button(42, f"g:{found}:{MAC_ID}", photo=False, now=LATER), jobs(), moved("done", found, ok=True, text="3 repos pulled, 2 changed."),
+        ])
+        stranger, wrong, pressed, fetched, done = flow
+        self.assertEqual(stranger["sent"], [])
+        self.assertIn("ASUS does not take orders", wrong["sent"][1]["body"]["text"])
+        self.assertEqual(pressed["sent"][1]["body"]["text"], "Left for Mac. It fetches it within a minute or two; dropped at 19:32 if it does not.\n\u201cpull the repos and say what changed\u201d")
+        self.assertEqual([(job["kind"], job["text"]) for job in fetched["body"]["jobs"]], [("do", "pull the repos and say what changed")])
+        self.assertEqual(done["sent"][0]["body"]["text"], "Mac did it:\n3 repos pulled, 2 changed.")
+        cancelled = self.run_flow(steps, lambda found: [button(42, f"x:{found}", photo=False, now=LATER), jobs(), button(42, f"g:{found}:{MAC_ID}", photo=False, now=LATER)])
+        self.assertTrue(cancelled[0]["sent"][1]["body"]["text"].startswith("Cancelled."))
+        self.assertEqual(cancelled[1]["body"], {"jobs": []})
+        self.assertEqual(cancelled[2]["sent"][1]["body"]["text"], "That one is no longer waiting.")
+
+    def test_run_offers_the_commands_listed_on_the_computers(self):
+        steps = [*ABLE, said(42, "/run", 90)]
+        out = self.run_steps([*steps, button(42, f"a:{MAC_ID}:sync", photo=False, now=LATER), jobs(), button(42, f"a:{ASUS_ID}:sync", photo=False, now=LATER),
+                              button(42, f"a:{MAC_ID}:format-disk", photo=False, now=LATER), said(42, "/run nothing", 91)])
+        menu, pressed, fetched, not_there, not_listed, unknown = out["results"][len(ABLE):]
+        self.assertEqual(menu["sent"][0]["body"]["text"], "Run which?")
+        self.assertEqual(labels(menu["sent"][0]["body"]["reply_markup"]), [["Mac: pull-repos"], ["Mac: sync"]])
+        self.assertEqual(pressed["sent"][1]["body"]["text"], "Left for Mac: sync. It fetches it within a minute or two; dropped at 19:32 if it does not.")
+        self.assertEqual([(job["kind"], job["text"]) for job in fetched["body"]["jobs"]], [("run", "sync")])
+        for refused in (not_there, not_listed):  # only a command its owner listed, on a computer that is on
+            self.assertIn("not offered right now", refused["sent"][1]["body"]["text"])
+        self.assertEqual(unknown["sent"][0]["body"]["text"], "No computer that is on has a command named nothing.")
+        done = self.run_flow([*steps, button(42, f"a:{MAC_ID}:sync", photo=False, now=LATER)], lambda found: [moved("done", found, ok=False, text="ended with code 1\nno network")])
+        self.assertEqual(done[0]["sent"][0]["body"]["text"], "Mac could not:\nended with code 1\nno network")
+
+    def test_what_no_computer_fetched_is_dropped_and_said(self):
+        out = self.run_steps([*ABLE, said(42, "what is open", 95), said(42, "/do tidy the desktop", 96), {"daily": True, "now": LATER + 10 * MINUTE},
+                              {"daily": True, "now": LATER + 31 * MINUTE}, jobs(now=LATER + 31 * MINUTE), {"daily": True, "now": LATER + 32 * MINUTE}])
+        early, late, fetched, again = out["results"][len(ABLE) + 2:]
+        self.assertEqual(early["sent"], [])
+        told = [call["body"]["text"] for call in late["sent"] if call["method"] == "sendMessage"]
+        self.assertEqual(told, ["Mac did not fetch this within 30 minutes (asleep, off, or Cairn closed), so it was dropped.\n\u201cwhat is open\u201d",
+                                "Not started: nobody pressed Run within 30 minutes.\n\u201ctidy the desktop\u201d"])
+        self.assertEqual(fetched["body"], {"jobs": []})
+        self.assertEqual([call for call in again["sent"] if call["method"] == "sendMessage"], [])
+        self.assertEqual(json.loads(out["kept"]["jobs"]), [])
+
+    def test_a_long_answer_is_two_messages_and_no_more(self):
+        flow = self.run_flow([*ABLE, said(42, "tell me everything", 97)], lambda found: [moved("done", found, ok=True, text="x" * 9000)])
+        texts = [call["body"]["text"] for call in flow[0]["sent"]]
+        self.assertEqual([len(text) <= 4096 for text in texts], [True, True])
+        self.assertIn("more characters were cut", texts[1])
+
+    def test_a_computer_fetches_only_its_own_jobs(self):
+        out = self.run_steps([*ABLE, said(42, "mac what is open", 98), jobs(MAC_AUTH, "ASUS EXPERTBOOK P5405CSA"), jobs(AUTH), jobs({"Authorization": "Bearer wrong"})])
+        own, unnamed, stranger = out["results"][len(ABLE) + 1:]
+        self.assertEqual(len(own["body"]["jobs"]), 1)  # a computer's own key names it: what it says it is does not count
+        self.assertEqual((unnamed["status"], stranger["status"]), (400, 403))
+
+    def test_something_new_that_needs_a_look_is_said_once(self):
+        trouble = lambda at, **over: hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, now=T0 + at * MINUTE, **over)  # noqa: E731
+        out = self.run_steps([*TWO, trouble(10, problems=["the session watcher stopped"]), trouble(20, problems=["the session watcher stopped"]),
+                              trouble(30, problems=["the session watcher stopped"], alerts=["1 check failed in today's sessions"]),
+                              trouble(40), said(42, "/alerts off", 60, now=T0 + 41 * MINUTE), trouble(50, problems=["the brain has work that is not on GitHub yet"]),
+                              said(42, "/alerts", 61, now=T0 + 51 * MINUTE), said(42, "/alerts on", 62, now=T0 + 52 * MINUTE),
+                              trouble(60, problems=["the brain has work that is not on GitHub yet"])])
+        first, same, more, none, off, silent, state, on, back = out["results"][len(TWO):]
+        self.assertEqual(first["sent"][0]["body"]["text"], "Needs a look: the session watcher stopped (Mac).")
+        self.assertEqual(labels(first["sent"][0]["body"]["reply_markup"]), [["Overview"]])
+        self.assertEqual(same["sent"], [])
+        self.assertEqual(more["sent"][0]["body"]["text"], "Needs a look: 1 check failed in today's sessions.")
+        self.assertEqual((none["sent"], silent["sent"]), ([], []))
+        self.assertIn("Alerts are off", off["sent"][0]["body"]["text"])
+        self.assertEqual(state["sent"][0]["body"]["text"], "Alerts are off. Change it with /alerts on or /alerts off.")
+        self.assertIn("Alerts are on", on["sent"][0]["body"]["text"])
+        self.assertEqual(back["sent"][0]["body"]["text"], "Needs a look: the brain has work that is not on GitHub yet (Mac).")
+
+    def test_alerts_stop_at_six_a_day(self):
+        trouble = lambda at: hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, now=T0 + at * MINUTE, problems=[f"problem number {at}"])  # noqa: E731
+        out = self.run_steps([*TWO, *[trouble(at) for at in range(1, 9)]])
+        self.assertEqual([len(result["sent"]) for result in out["results"][len(TWO):]], [1, 1, 1, 1, 1, 1, 0, 0])
 
     def test_nothing_is_sent_before_a_chat_is_paired(self):
         out = self.run_steps([SETUP, ASUS, {"daily": True, "now": T0 + 2 * HOUR}, {"method": "POST", "path": "/send", "headers": AUTH}])

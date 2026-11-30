@@ -15,8 +15,16 @@
 //   GET  /picture   (key)                           ?view=all|day|<computer>   the PNG a view would send
 //   POST /off       (key)                                              forget the bot, the chat and every status
 //   GET  /state     (key, or a computer's own key)                     what is held here (never the token)
-//   POST /hook      (Telegram)                      /start <code>, /status, /today, /help and the buttons
+//   GET  /jobs      (key, or a computer's own key)  ?machine=          what the chat asked this computer to do
+//   POST /jobs/taken, /jobs/done  (the same)        {id, ok, text}     it started on one; its answer, for the chat
+//   POST /hook      (Telegram)                      /start <code>, the commands, a question, and the buttons
 //   cron, hourly                                                       the daily report; the profile, once
+//
+// The chat can also ask and tell: a question (plain words, or /ask) goes to a computer that is on, whose
+// own AI app answers it; /do has a computer carry something out, after a press on a button; /run starts
+// a command its owner listed on it. Each waits here until that computer fetches it, within a minute or
+// two, and the answer comes back to the chat. A computer takes only what was switched on at the
+// computer itself (cairn telegram allow), so this Worker alone can make no computer do anything.
 //
 // What it will NOT do: answer anyone but the one paired chat, take a status from a computer nobody let
 // in, relay anything else to Telegram, or show the bot token again once it is saved.
@@ -39,20 +47,34 @@ const MAX_COMPUTERS = 6;
 const MAX_WAITING = 4;
 const ASKS_A_DAY = 3; // "may this computer report here?" is asked in the chat this often at most
 const DAY_MS = 24 * 60 * 60 * 1000;
+const JOB_MS = 30 * 60 * 1000; // a question or order no computer fetched in this time is dropped, and said
+const MAX_JOBS = 12;
+const MAX_JOB_TEXT = 1500;
+const ALERTS_A_DAY = 6; // "needs a look" is said by itself this often at most
+const ALERT_AGAIN_MS = 12 * 60 * 60 * 1000; // the same problem is not said twice within this time
 const UPDATES = ["message", "callback_query"];
 
 // What the bot says about itself. A higher version is written to Telegram once, by the hourly run.
 export const PROFILE = {
-  version: 1,
-  about: "Cairn's status from your computers: one short report a day, a picture, and buttons for the details.",
+  version: 2,
+  about: "Cairn's status from your computers: a short report with a picture, and you can ask them or tell them what to do.",
   description:
-    "I report how Cairn is doing on each of your computers.\n\n" +
-    "Once a day you get one short message with a picture: which computers are on, how loaded they are, " +
-    "today's AI sessions and what needs a look. The buttons under it open one computer or the day.\n\n" +
-    "Send /status whenever you want it sooner. Only the chat that was paired gets an answer.",
+    "I report how Cairn is doing on each of your computers, and pass on what you ask of them.\n\n" +
+    "Once a day: one short message with a picture. Which computers are on, how loaded they are, today's AI " +
+    "sessions, what needs a look. Its buttons open a computer, the day, what is live, the tasks, or what " +
+    "waits between computers.\n\n" +
+    "Send /status when you want it sooner. Write a question and a computer answers it; /do has one carry " +
+    "something out, /run starts a command you listed on it. Only the paired chat gets an answer.",
   commands: [
     { command: "status", description: "Every computer at a glance" },
     { command: "today", description: "Today's AI sessions, checks and tasks" },
+    { command: "live", description: "The AI sessions running now" },
+    { command: "tasks", description: "Tasks to do and in progress" },
+    { command: "handoffs", description: "What waits between the computers" },
+    { command: "ask", description: "Ask a computer: /ask what did I ship today" },
+    { command: "do", description: "Have a computer do it: /do mac pull the repos" },
+    { command: "run", description: "Start a command you listed on a computer" },
+    { command: "alerts", description: "Say by itself when something needs a look: on, off" },
     { command: "help", description: "What this bot does" },
   ],
 };
@@ -61,8 +83,15 @@ const HELP =
   "<b>Cairn's status</b>\n" +
   "One report a day, and these any time:\n" +
   "/status every computer at a glance\n" +
-  "/today today's AI sessions, checks and tasks\n" +
-  "The buttons under a report open one computer or the day; Refresh draws it again.\n" +
+  "/today the day · /live sessions running · /tasks · /handoffs between the computers\n" +
+  "\n" +
+  "<b>Ask and tell</b>\n" +
+  "Write a question, or /ask ..., and a computer that is on answers it from the brain. Begin with its name " +
+  "to pick one: <code>mac what is still open</code>.\n" +
+  "/do ... has a computer carry it out, after you press Run. /run starts a command you listed on it.\n" +
+  "A computer takes these only once <code>cairn telegram allow ask do</code> was run on it.\n" +
+  "\n" +
+  "/alerts off stops the message that comes when something new needs a look.\n" +
   "A computer is shown as quiet when it has not reported for over an hour: off, asleep or Cairn closed.";
 
 function json(body, status = 200) {
@@ -347,6 +376,67 @@ export function captionDay(model) {
   return lines.join("\n").slice(0, 1000);
 }
 
+// What the three lists hold, for their pictures and their lines alike: {title, side, items, empty}.
+// An item: {color, main, side, under}.
+function listOf(model, view) {
+  const shared = model.shared;
+  if (view === "live") {
+    const sessions = (Array.isArray(shared.sessions) ? shared.sessions : []).map(part).filter((entry) => words(entry.t)).slice(0, 8);
+    const whole = Math.max(sessions.length, count(shared.liveNow));
+    return {
+      title: "Live now",
+      side: plural(whole, "session"),
+      items: sessions.map((entry) => ({
+        color: C.accent,
+        main: words(entry.t, 90),
+        side: entry.p === undefined || entry.p === null || entry.p === "" ? "" : `${count(entry.p)}%`,
+        under: [words(entry.pc, 16), words(entry.at, 12) ? "since " + words(entry.at, 12) : ""].filter(Boolean).join(" \u00b7 "),
+      })),
+      more: Math.max(0, whole - sessions.length),
+      empty: "No AI session is running.",
+    };
+  }
+  if (view === "tasks") {
+    const tasks = part(shared.tasks);
+    const doing = (Array.isArray(shared.doing) ? shared.doing : []).map((title) => words(title, 90)).filter(Boolean).slice(0, 8);
+    return {
+      title: "Tasks",
+      side: `${count(tasks.todo)} to do, ${count(tasks.doing)} in progress`,
+      items: doing.map((title) => ({ color: C.amber, main: title, side: "", under: "in progress" })),
+      more: Math.max(0, count(tasks.doing) - doing.length),
+      empty: count(tasks.todo) ? "Nothing is in progress." : "No task is open.",
+    };
+  }
+  const waiting = (Array.isArray(shared.handoffs) ? shared.handoffs : []).map(part).filter((entry) => words(entry.t)).slice(0, 8);
+  const open = Math.max(waiting.length, count(shared.handoffsOpen));
+  return {
+    title: "Between computers",
+    side: `${open} open`,
+    items: waiting.map((entry) => ({
+      color: entry.state === "picked up" ? C.green : C.amber,
+      main: words(entry.t, 90),
+      side: "",
+      under: `${words(entry.from, 16)} to ${words(entry.to, 24)} \u00b7 ${words(entry.state, 16) || "waiting"}`,
+    })),
+    more: Math.max(0, open - waiting.length),
+    empty: "Nothing waits between the computers.",
+  };
+}
+
+export function captionList(model, view) {
+  const list = listOf(model, view);
+  const lines = [`<b>${escapeHtml(list.title)}</b> · ${escapeHtml(list.side)}`];
+  if (!list.items.length) lines.push(escapeHtml(list.empty));
+  for (const item of list.items.slice(0, 6)) {
+    lines.push(escapeHtml([item.under.replace(/ \u00b7 /g, ", "), item.side].filter(Boolean).join(", ") + ": " + item.main));
+  }
+  const left = list.more + Math.max(0, list.items.length - 6);
+  if (left) lines.push(`+${left} more`);
+  return lines.join("\n").slice(0, 1000);
+}
+
+const LISTS = ["live", "tasks", "hand"];
+
 // The buttons under a view: the other views, and the same one again.
 export function keyboard(model, view) {
   const first = [];
@@ -356,6 +446,8 @@ export function keyboard(model, view) {
   }
   if (view !== "day") first.push({ text: "Today", callback_data: "v:day" });
   const rows = first.length > 4 ? [first.slice(0, 3), first.slice(3)] : [first];
+  const second = [["Live", "live"], ["Tasks", "tasks"], ["Handoffs", "hand"]].filter((entry) => entry[1] !== view);
+  if (model.newest) rows.push(second.map(([label, name]) => ({ text: label, callback_data: "v:" + name })));
   rows.push([{ text: "Refresh", callback_data: "v:" + view }]);
   return { inline_keyboard: rows.filter((row) => row.length) };
 }
@@ -807,6 +899,29 @@ async function drawDay(model) {
   return encodePng(canvas);
 }
 
+// A list: what is live, the tasks in progress, what waits between the computers.
+async function drawList(model, view) {
+  const list = listOf(model, view);
+  const rowHeight = 72;
+  const top = 112;
+  const shown = list.items.slice(0, 8);
+  const height = top + Math.max(1, shown.length) * rowHeight + (list.more ? 44 : 0) + 22;
+  const canvas = newCanvas(height);
+  head(canvas, list.title, list.side);
+  if (!shown.length) write(canvas, "text", list.empty, MARGIN, top + 8, C.muted);
+  shown.forEach((item, at) => {
+    const y = top + at * rowHeight;
+    fill(canvas, MARGIN, y - 8, WIDTH - 2 * MARGIN, 1, C.track);
+    disc(canvas, MARGIN + 8, y + 17, 6, item.color);
+    const sideWidth = item.side ? textWidth("bold", item.side) + 18 : 0;
+    write(canvas, "text", fitted("text", item.main, WIDTH - 2 * MARGIN - 28 - sideWidth), MARGIN + 28, y, C.cream);
+    if (item.side) writeRight(canvas, "bold", item.side, WIDTH - MARGIN, y, C.cream);
+    write(canvas, "small", fitted("small", item.under, WIDTH - 2 * MARGIN - 28), MARGIN + 28, y + 32, C.muted);
+  });
+  if (list.more) write(canvas, "small", `+${list.more} more`, MARGIN + 28, top + shown.length * rowHeight, C.muted);
+  return encodePng(canvas);
+}
+
 let crcTable = null;
 function crc32(bytes) {
   if (!crcTable) {
@@ -860,11 +975,12 @@ async function encodePng(canvas) {
 // view: "all", "day" or a computer's id. An unknown one is the overview. `draw` false leaves the picture out.
 export async function compose(model, view, draw = true) {
   const pc = model.pcs.find((entry) => entry.id === view);
-  const name = pc ? pc.id : view === "day" && model.newest ? "day" : "all";
-  const caption = name === "all" ? captionAll(model) : name === "day" ? captionDay(model) : captionPc(model, pc);
+  const list = LISTS.includes(view) && model.newest;
+  const name = pc ? pc.id : list ? view : view === "day" && model.newest ? "day" : "all";
+  const caption = list ? captionList(model, name) : name === "all" ? captionAll(model) : name === "day" ? captionDay(model) : captionPc(model, pc);
   let png = null;
   try {
-    if (draw) png = name === "all" ? await drawAll(model) : name === "day" ? await drawDay(model) : await drawPc(model, pc);
+    if (draw) png = list ? await drawList(model, name) : name === "all" ? await drawAll(model) : name === "day" ? await drawDay(model) : await drawPc(model, pc);
   } catch {
     png = null; // a picture that cannot be drawn must not cost the report: the lines go alone
   }
@@ -1008,7 +1124,7 @@ async function off(env, fetchImpl) {
   const bot = await load(env, "bot");
   if (bot) await telegram(fetchImpl, bot.token, "deleteWebhook", {});
   const computers = part(await load(env, "computers"));
-  const names = ["bot", "pair", "chat", "status", "sent", "computers", "waiting", "asked", "profile", ...Object.keys(computers).map((id) => "pc:" + id)];
+  const names = ["bot", "pair", "chat", "status", "sent", "computers", "waiting", "asked", "profile", "jobs", "alerted", ...Object.keys(computers).map((id) => "pc:" + id)];
   await Promise.all(names.map((key) => env.STORE.delete(key)));
   return json({ off: true });
 }
@@ -1052,6 +1168,9 @@ async function putStatus(request, env, who, fetchImpl, now, context) {
     await save(env, "computers", computers);
   }
   await save(env, "pc:" + named, { at: now, hour, offset, text, facts });
+  const noise = alert(env, fetchImpl, now, computers[named].short, facts, Object.keys(computers).length > 1).catch(() => false);
+  if (context && context.waitUntil) context.waitUntil(noise);
+  else await noise;
   if (who.master) {
     const work = writeProfile(env, fetchImpl, now).catch(() => null);
     if (context && context.waitUntil) context.waitUntil(work);
@@ -1182,6 +1301,216 @@ function dailyClock(held) {
   return { hour: source ? source.hour : DEFAULT_HOUR, offset: source ? Number(source.offset) || 0 : 0 };
 }
 
+// ---------------------------------------------------------------- what the chat asks of a computer
+//
+// A job: {id, kind: "ask" | "do" | "run", text, pc, at, state: "asked" | "queued", ask, note}. `ask` is the
+// chat's own message, `note` the line this bot wrote under it. The list ("jobs") is written only when the
+// chat does something; a computer writes a mark of its own ("jobdone:<id>") when it has answered, and
+// keeps for itself which jobs it started, so a list read a moment late cannot make one run twice.
+
+const KINDS = { ask: "questions", do: "orders", run: "commands" };
+
+function newId() {
+  return [...crypto.getRandomValues(new Uint8Array(4))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function jobsHeld(env, now) {
+  const held = await load(env, "jobs");
+  return (Array.isArray(held) ? held : []).filter((job) => job && now - job.at < 4 * JOB_MS);
+}
+
+// The computers that are on and take this kind of job, the one heard from last first.
+function takers(model, kind) {
+  return model.pcs
+    .filter((pc) => (pc.state === "on" || pc.state === "idle") && Array.isArray(pc.facts.can) && pc.facts.can.includes(kind))
+    .sort((left, right) => right.record.at - left.record.at);
+}
+
+// "mac what is open" names a computer first: [that computer or null, the rest].
+function addressed(model, said) {
+  const found = /^(\S+?)[:,]?\s+([\s\S]+)$/.exec(said);
+  if (!found) return [null, said];
+  const wanted = slug(found[1]);
+  const pc = wanted ? model.pcs.find((entry) => entry.id === wanted || slug(entry.short) === wanted) : null;
+  return pc ? [pc, found[2].trim()] : [null, said];
+}
+
+// Why a computer cannot take this, and what to type instead: another computer that can, or the switch.
+function whyNot(pc, kind, model) {
+  const others = model ? takers(model, kind).filter((other) => other.id !== pc.id) : [];
+  const instead = others.length ? ` ${others[0].short} can: begin with its name, ${others[0].short.toLowerCase()} ...` : "";
+  if (pc.state === "new") return `${pc.short} has not reported yet, so it cannot take this now.${instead}`;
+  if (pc.state === "quiet") {
+    return `${pc.short} is quiet since ${pc.when} (asleep, off, or Cairn closed), so it cannot take this now.` + (instead || " Try again when /status shows it on.");
+  }
+  return `${pc.short} does not take ${KINDS[kind]} from Telegram. On that computer: cairn telegram allow ${kind}${instead ? "\n" + instead.trim() : ""}`;
+}
+
+// When a request is dropped if no computer fetched it, on the clock of the computer it is for.
+const dropAt = (pc, now) => clock(now + JOB_MS, pc.offset).time;
+
+const quoted = (said) => "\u201c" + (said.length > 300 ? said.slice(0, 300) + "\u2026" : said) + "\u201d";
+
+// A question or an order from the chat. A question goes straight to a computer; an order waits for a
+// press on Run, so a slip of the thumb starts nothing.
+async function chatAsks(env, fetchImpl, now, bot, chatId, messageId, kind, said) {
+  const say = (reply, markup) =>
+    telegram(fetchImpl, bot.token, "sendMessage", {
+      chat_id: chatId,
+      text: reply,
+      reply_parameters: { message_id: messageId, allow_sending_without_reply: true },
+      ...(markup ? { reply_markup: markup } : {}),
+    });
+  const model = picture(await everything(env), now);
+  const [named, rest] = addressed(model, said.trim());
+  const what = rest.slice(0, MAX_JOB_TEXT);
+  if (!what) return say(kind === "ask" ? "Ask what? For example: /ask what did I ship today" : "Do what? For example: /do mac pull the repos");
+  const able = takers(model, kind);
+  if (named && !able.includes(named)) return say(whyNot(named, kind, model));
+  if (!named && !able.length) {
+    const on = model.pcs.filter((pc) => pc.state === "on" || pc.state === "idle");
+    const asleep = model.pcs.filter((pc) => pc.state === "quiet" && Array.isArray(pc.facts.can) && pc.facts.can.includes(kind));
+    if (asleep.length && on.length) return say(`${asleep.map((pc) => pc.short).join(" and ")} would take this but is quiet (asleep, off, or Cairn closed), and ${on.map((pc) => pc.short).join(" and ")} does not take ${KINDS[kind]}. Try again when it is on.`);
+    return say(on.length ? `No computer takes ${KINDS[kind]} from Telegram yet. On one of them: cairn telegram allow ${kind}` : "Every computer is quiet (asleep, off, or Cairn closed), so nothing can take this now. /status shows when each was last heard.");
+  }
+  const jobs = await jobsHeld(env, now);
+  if (jobs.length >= MAX_JOBS) return say("Twelve things are waiting already. Let the computers catch up first.");
+  const job = { id: newId(), kind, text: what, pc: "", at: now, state: "asked", ask: messageId, note: null };
+  let answer;
+  if (kind === "ask") {
+    const pc = named || able[0];
+    job.pc = pc.id;
+    job.state = "queued";
+    answer = await say(`Asked ${pc.short}. It fetches this within a minute or two, and its answer comes here. Dropped at ${dropAt(pc, now)} if it does not fetch it.`, { inline_keyboard: [[{ text: "Cancel", callback_data: "x:" + job.id }]] });
+  } else {
+    const row = (named ? [named] : able).slice(0, 3).map((pc) => ({ text: `Run on ${pc.short}`, callback_data: `g:${job.id}:${pc.id}` }));
+    answer = await say(`Have a computer do this?\n${quoted(what)}`, { inline_keyboard: [row, [{ text: "Cancel", callback_data: "x:" + job.id }]] });
+  }
+  if (!answer.ok) return answer;
+  job.note = answer.result && answer.result.message_id ? answer.result.message_id : null;
+  await save(env, "jobs", [...jobs, job]);
+  return answer;
+}
+
+// /run: the commands the computers' owner listed on them, one button each; "/run sync" starts it where
+// only one computer has it.
+async function runMenu(env, fetchImpl, now, bot, chatId, messageId, said) {
+  const model = picture(await everything(env), now);
+  const wanted = slug(said);
+  const offers = [];
+  for (const pc of takers(model, "run")) {
+    for (const name of (Array.isArray(pc.facts.actions) ? pc.facts.actions : []).map((entry) => slug(entry).slice(0, 16)).filter(Boolean).sort()) {
+      if (!wanted || wanted === name) offers.push({ pc, name });
+    }
+  }
+  const reply = (line, markup) =>
+    telegram(fetchImpl, bot.token, "sendMessage", {
+      chat_id: chatId,
+      text: line,
+      reply_parameters: { message_id: messageId, allow_sending_without_reply: true },
+      ...(markup ? { reply_markup: markup } : {}),
+    });
+  if (!offers.length) {
+    return reply(wanted ? `No computer that is on has a command named ${wanted}.` : 'No computer that is on has a command listed. On a computer: cairn telegram action add sync -- <the command>');
+  }
+  const rows = offers.slice(0, 8).map(({ pc, name }) => [{ text: `${pc.short}: ${name}`, callback_data: `a:${pc.id}:${name}` }]);
+  return reply("Run which?", { inline_keyboard: rows });
+}
+
+// What a computer is handed when it asks: the jobs that wait for it and that it has not answered.
+async function jobsFor(request, env, who, now) {
+  const id = who.master ? slug(new URL(request.url).searchParams.get("machine")) : who.id;
+  if (!id) return json({ error: "bad_request" }, 400);
+  const waiting = (await jobsHeld(env, now)).filter((job) => job.state === "queued" && job.pc === id && now - job.at < JOB_MS);
+  const marks = await Promise.all(waiting.map((job) => env.STORE.get("jobdone:" + job.id)));
+  return json({ jobs: waiting.filter((job, at) => !marks[at]).map((job) => ({ id: job.id, kind: job.kind, text: job.text, at: job.at })) });
+}
+
+// A computer says it started on a job, or hands in the answer. Both are said in the chat.
+async function jobMove(request, env, who, fetchImpl, now, done) {
+  const input = await request.json().catch(() => ({}));
+  const id = who.master ? slug(input.machine) : who.id;
+  const job = (await jobsHeld(env, now)).find((entry) => entry.id === input.id && entry.pc === id && entry.state === "queued");
+  if (!job || (await env.STORE.get("jobdone:" + job.id))) return json({ error: "no_such_job" }, 404);
+  const [bot, chat, index] = await Promise.all([load(env, "bot"), load(env, "chat"), load(env, "computers")]);
+  if (!bot || !chat) return json({ error: "not_paired" }, 409);
+  const short = words(part(part(index)[id]).short, 16) || id;
+  if (!done) {
+    if (job.note) {
+      const at = clock(now, Number(input.offset) || 0).time;
+      await telegram(fetchImpl, bot.token, "editMessageText", { chat_id: chat.id, message_id: job.note, text: `${short} is on it since ${at}.` + (job.kind === "ask" ? "" : `\n${quoted(job.text)}`) });
+    }
+    return json({ ok: true });
+  }
+  await env.STORE.put("jobdone:" + job.id, "1", { expirationTtl: 4 * 3600 });
+  const said = typeof input.text === "string" ? input.text.trim() : "";
+  const first = input.ok === false ? `${short} could not:` : job.kind === "ask" ? `${short}:` : job.kind === "run" ? `${short} ran ${job.text}:` : `${short} did it:`;
+  const whole = `${first}\n${said || "(it said nothing)"}`;
+  const pieces = [whole.slice(0, MAX_TEXT)];
+  if (whole.length > MAX_TEXT) pieces.push(whole.slice(MAX_TEXT, 2 * MAX_TEXT) + (whole.length > 2 * MAX_TEXT ? `\n\u2026 (${whole.length - 2 * MAX_TEXT} more characters were cut)` : ""));
+  let sent = true;
+  for (const piece of pieces) {
+    const answer = await telegram(fetchImpl, bot.token, "sendMessage", {
+      chat_id: chat.id,
+      text: piece,
+      reply_parameters: { message_id: job.ask, allow_sending_without_reply: true },
+      disable_web_page_preview: true,
+    });
+    sent = sent && Boolean(answer.ok);
+  }
+  return json({ ok: sent });
+}
+
+// Jobs no computer fetched in time are dropped, and the chat is told. Run by the hourly clock and
+// whenever the chat adds to the list.
+async function dropStale(env, fetchImpl, now) {
+  const held = await load(env, "jobs");
+  const jobs = Array.isArray(held) ? held : [];
+  if (!jobs.length) return 0;
+  const late = jobs.filter((job) => job && now - job.at >= JOB_MS);
+  if (!late.length) return 0;
+  const [bot, chat, index] = await Promise.all([load(env, "bot"), load(env, "chat"), load(env, "computers")]);
+  const marks = await Promise.all(late.map((job) => env.STORE.get("jobdone:" + job.id)));
+  let told = 0;
+  for (const [at, job] of late.entries()) {
+    if (marks[at] || job.told || !bot || !chat) continue;
+    const short = words(part(part(index)[job.pc]).short, 16) || "a computer";
+    const line = job.state === "asked" ? `Not started: nobody pressed Run within 30 minutes.\n${quoted(job.text)}` : `${short} did not fetch this within 30 minutes (asleep, off, or Cairn closed), so it was dropped.\n${quoted(job.text)}`;
+    await telegram(fetchImpl, bot.token, "sendMessage", { chat_id: chat.id, text: line, reply_parameters: { message_id: job.ask, allow_sending_without_reply: true } });
+    told += 1;
+  }
+  await save(env, "jobs", jobs.filter((job) => job && now - job.at < JOB_MS));
+  return told;
+}
+
+// Something new needs a look: said once, by itself, when a computer's status brings it. Not said again
+// for half a day, six times a day at most, and not at all after /alerts off.
+async function alert(env, fetchImpl, now, short, facts, several) {
+  const kept = part(await load(env, "alerted"));
+  if (kept.off) return false;
+  const said = part(kept.said);
+  const mine = (Array.isArray(facts.problems) ? facts.problems : []).map((problem) => words(problem, 120) + (several ? ` (${short})` : ""));
+  const shared = (Array.isArray(facts.alerts) ? facts.alerts : []).map((entry) => words(entry, 120));
+  const fresh = [...mine, ...shared].filter((line) => line && !(said[line] && now - said[line] < ALERT_AGAIN_MS));
+  if (!fresh.length) return false;
+  const times = (Array.isArray(kept.times) ? kept.times : []).filter((time) => now - time < DAY_MS);
+  for (const line of fresh) said[line] = now;
+  for (const line of Object.keys(said)) if (now - said[line] >= DAY_MS) delete said[line];
+  const [bot, chat] = await Promise.all([load(env, "bot"), load(env, "chat")]);
+  let sent = false;
+  if (bot && chat && times.length < ALERTS_A_DAY) {
+    const answer = await telegram(fetchImpl, bot.token, "sendMessage", {
+      chat_id: chat.id,
+      text: "Needs a look: " + fresh.join("; ") + ".",
+      reply_markup: { inline_keyboard: [[{ text: "Overview", callback_data: "v:all" }]] },
+    });
+    sent = Boolean(answer.ok);
+    if (sent) times.push(now);
+  }
+  await save(env, "alerted", { said, times });
+  return sent;
+}
+
 // ---------------------------------------------------------------- Telegram calls this
 
 // For every message to the bot and every button pressed. Always answers 200, or Telegram keeps retrying.
@@ -1218,12 +1547,24 @@ async function hook(request, env, fetchImpl, now) {
     }
   }
   if (!chat || chat.id !== from) return json({ ok: true }); // strangers get no answer
-  const wanted = /^\/status(?:@\w+)?$/.test(text) || start ? "all" : /^\/today(?:@\w+)?$/.test(text) ? "day" : "";
-  if (wanted) {
+  const command = /^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text);
+  const name = command ? command[1].toLowerCase() : "";
+  const rest = command && command[2] ? command[2].trim() : "";
+  const views = { status: "all", start: "all", today: "day", live: "live", tasks: "tasks", handoffs: "hand" };
+  if (start || (views[name] && !rest)) {
     const again = Number.isInteger(update.update_id) && (await secondTry(env, "update:" + update.update_id));
-    await show(env, fetchImpl, now, wanted, bot, from, null, again);
-  } else if (/^\/help(?:@\w+)?$/.test(text)) await say(HELP, { parse_mode: "HTML" });
-  else await say("Send /status for every computer at a glance, /today for the day. The daily report comes on its own.");
+    await show(env, fetchImpl, now, start ? "all" : views[name], bot, from, null, again);
+  } else if (name === "help") await say(HELP, { parse_mode: "HTML" });
+  else if (name === "ask" || name === "do") await chatAsks(env, fetchImpl, now, bot, from, message.message_id, name, rest);
+  else if (name === "run") await runMenu(env, fetchImpl, now, bot, from, message.message_id, rest);
+  else if (name === "alerts") {
+    const kept = part(await load(env, "alerted"));
+    if (rest === "on" || rest === "off") {
+      await save(env, "alerted", { ...kept, off: rest === "off" });
+      await say(rest === "off" ? "Alerts are off. The daily report still says what needs a look." : "Alerts are on: a message comes when something new needs a look, six a day at most.");
+    } else await say(`Alerts are ${kept.off ? "off" : "on"}. Change it with /alerts on or /alerts off.`);
+  } else if (command) await say("I do not know that one. /help lists what I take.");
+  else await chatAsks(env, fetchImpl, now, bot, from, message.message_id, "ask", text); // plain words are a question
   return json({ ok: true });
 }
 
@@ -1243,6 +1584,67 @@ async function press(env, fetchImpl, now, bot, pressed, updateId) {
     await telegram(fetchImpl, bot.token, "editMessageText", { chat_id: from, message_id: message.message_id, text: said });
     return;
   }
+  const edit = (line) => telegram(fetchImpl, bot.token, "editMessageText", { chat_id: from, message_id: message.message_id, text: line });
+  const go = /^g:([0-9a-f]{8}):([a-z0-9-]{1,40})$/.exec(data);
+  const stop = /^x:([0-9a-f]{8})$/.exec(data);
+  if (go || stop) {
+    const jobs = await jobsHeld(env, now);
+    const job = jobs.find((entry) => entry.id === (go || stop)[1]);
+    await answer("");
+    if (!job || now - job.at >= JOB_MS) {
+      await edit("That one is no longer waiting.");
+      return;
+    }
+    if (stop) {
+      await save(env, "jobs", jobs.filter((entry) => entry !== job));
+      await edit(`Cancelled.\n${quoted(job.text)}`);
+      return;
+    }
+    if (job.state !== "asked") return; // pressed twice
+    const model = picture(await everything(env), now);
+    const pc = takers(model, job.kind).find((entry) => entry.id === go[2]);
+    if (!pc) {
+      const known = model.pcs.find((entry) => entry.id === go[2]);
+      await edit(known ? whyNot(known, job.kind, model) : "That computer does not report here any more.");
+      return;
+    }
+    job.pc = pc.id;
+    job.state = "queued";
+    job.at = now;
+    job.note = message.message_id;
+    await save(env, "jobs", jobs);
+    await telegram(fetchImpl, bot.token, "editMessageText", {
+      chat_id: from,
+      message_id: message.message_id,
+      text: `Left for ${pc.short}. It fetches it within a minute or two; dropped at ${dropAt(pc, now)} if it does not.\n${quoted(job.text)}`,
+      reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "x:" + job.id }]] },
+    });
+    return;
+  }
+  const act = /^a:([a-z0-9-]{1,40}):([a-z0-9-]{1,16})$/.exec(data);
+  if (act) {
+    await answer("");
+    const model = picture(await everything(env), now);
+    const pc = takers(model, "run").find((entry) => entry.id === act[1] && Array.isArray(entry.facts.actions) && entry.facts.actions.map((name) => slug(name).slice(0, 16)).includes(act[2]));
+    if (!pc) {
+      await edit("That command is not offered right now: the computer is quiet, or the command was taken off its list.");
+      return;
+    }
+    const jobs = await jobsHeld(env, now);
+    if (jobs.length >= MAX_JOBS) {
+      await edit("Twelve things are waiting already. Let the computers catch up first.");
+      return;
+    }
+    const job = { id: newId(), kind: "run", text: act[2], pc: pc.id, at: now, state: "queued", ask: message.message_id, note: message.message_id };
+    await save(env, "jobs", [...jobs, job]);
+    await telegram(fetchImpl, bot.token, "editMessageText", {
+      chat_id: from,
+      message_id: message.message_id,
+      text: `Left for ${pc.short}: ${act[2]}. It fetches it within a minute or two; dropped at ${dropAt(pc, now)} if it does not.`,
+      reply_markup: { inline_keyboard: [[{ text: "Cancel", callback_data: "x:" + job.id }]] },
+    });
+    return;
+  }
   const view = /^v:([a-z0-9-]{1,40})$/.exec(data);
   if (!view) {
     await answer("");
@@ -1256,7 +1658,7 @@ async function press(env, fetchImpl, now, bot, pressed, updateId) {
 export async function handle(request, env, fetchImpl = fetch, now = Date.now(), context = null) {
   const url = new URL(request.url);
   const route = `${request.method} ${url.pathname}`;
-  if (route === "GET /") return json({ service: "cairn-telegram", version: 2 });
+  if (route === "GET /") return json({ service: "cairn-telegram", version: 3 });
   if (!env.CAIRN_KEY || !env.STORE) return json({ error: "not_configured" }, 500);
   if (route === "POST /hook") {
     const given = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
@@ -1268,6 +1670,9 @@ export async function handle(request, env, fetchImpl = fetch, now = Date.now(), 
   if (!who) return json({ error: "forbidden" }, 403);
   if (route === "PUT /status") return putStatus(request, env, who, fetchImpl, now, context);
   if (route === "GET /state") return state(env, who);
+  if (route === "GET /jobs") return jobsFor(request, env, who, now);
+  if (route === "POST /jobs/taken") return jobMove(request, env, who, fetchImpl, now, false);
+  if (route === "POST /jobs/done") return jobMove(request, env, who, fetchImpl, now, true);
   if (!who.master) return json({ error: "forbidden" }, 403);
   if (route === "POST /setup") return setup(request, env, fetchImpl, now);
   if (route === "POST /off") return off(env, fetchImpl);
@@ -1293,6 +1698,7 @@ export async function handle(request, env, fetchImpl = fetch, now = Date.now(), 
 export async function daily(env, fetchImpl = fetch, now = Date.now()) {
   if (!env.STORE) return { sent: false, why: "not_configured" };
   await writeProfile(env, fetchImpl, now).catch(() => null);
+  await dropStale(env, fetchImpl, now).catch(() => null);
   const chosen = dailyClock(await everything(env));
   const local = clock(now, chosen.offset);
   if (local.hour < chosen.hour) return { sent: false, why: "too_early" };

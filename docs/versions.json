@@ -2,6 +2,20 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 121,
+      "date": "2026-11-30",
+      "title": "Ask the Telegram bot, and tell a computer what to do",
+      "changes": [
+        "A question in the bot's chat, in plain words or after /ask, is answered by a computer that is on: its own AI app (OpenCode) looks in the brain and is told to change nothing. Why: the bot could only report, and 'what did I ship today' or 'what is still open' needed a computer in front of you. A real question on the Mac came back in 137 seconds (#122)",
+        "/do has a computer carry something out. The bot asks back with a Run on ... button, so a slip of the thumb starts nothing; after the press that computer's AI app does it, with the rules of work one computer leaves for another, and says what it did. /run starts a command you listed on a computer (cairn telegram action add NAME -- COMMAND); the chat sees the command's name only (#122)",
+        "A computer takes nothing until its owner says so on that computer: cairn telegram allow ask, cairn telegram allow ask do, cairn telegram allow none. The Worker only keeps a request until the computer fetches it, once a minute, and a computer with a key of its own fetches only its own. What nobody fetched in 30 minutes is dropped and the chat is told; each request starts once and its answer is handed in once (#122)",
+        "The bot says what happens: 'Asked Mac. Its answer comes here', then 'Mac is on it since 21:12' on the same line, then the answer as a reply to your message. A computer's short name first picks it (mac what is open). A refusal says why and what to type: the computer is quiet, or it does not take orders and which command switches that on (#122)",
+        "Three lists under the report and as commands: Live (/live: each running session, its computer, since when, how far), Tasks (/tasks: the ones in progress) and Handoffs (/handoffs: what waits between the computers and whether it was picked up). Each is a picture that takes the place of the one shown (#122)",
+        "Something new that needs a look is said by itself, once: the watcher stopped, the brain is not on GitHub, a check failed. Not again for 12 hours, six messages a day at most, and /alerts off stops it. The daily report says it as before (#122)",
+        "What it does not do: an answer takes minutes, not seconds, because a computer looks once a minute and an AI app then reads the brain. A request cannot be stopped once the computer has started on it. The titles of tasks in progress and of open handoffs now leave the computer with its status, beside the session titles (#122)"
+      ]
+    },
+    {
       "build": 120,
       "date": "2026-11-29",
       "title": "The Telegram bot reports every computer, with a picture and buttons",
