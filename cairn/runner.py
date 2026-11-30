@@ -74,8 +74,10 @@ def program(agent: str) -> str:
     return ""
 
 
-def command(agent: str, where: str, title: str, text: str) -> list[str]:
-    return [where, "run", "--auto", "--format", "json", "--title", title, text]
+def command(agent: str, where: str, title: str, text: str, readonly: bool = False) -> list[str]:
+    """`readonly` runs OpenCode's own read-only agent (plan): it can read and search, and cannot write a
+    file. For a question, where being told to change nothing is not enough."""
+    return [where, "run", "--auto", "--format", "json", "--title", title, *(["--agent", "plan"] if readonly else []), text]
 
 
 def answer_of(agent: str, output: str) -> tuple[str, str]:
@@ -101,11 +103,12 @@ def answer_of(agent: str, output: str) -> tuple[str, str]:
     return ("\n\n".join(texts[list(texts)[-1]]).strip() if texts else ""), error
 
 
-def run_agent(agent: str, where: str, title: str, text: str, folder: Path, minutes: float = RUN_MINUTES) -> tuple[str, str]:
+def run_agent(agent: str, where: str, title: str, text: str, folder: Path, minutes: float = RUN_MINUTES,
+              readonly: bool = False) -> tuple[str, str]:
     """Run the app on `text` in `folder`. (its answer, "" or why there is none)."""
     try:
         child = subprocess.Popen(
-            command(agent, where, title, text), cwd=str(folder), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            command(agent, where, title, text, readonly), cwd=str(folder), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, encoding="utf-8", errors="replace", start_new_session=os.name != "nt",
         )
     except OSError as error:

@@ -170,18 +170,25 @@ await computer(MAC, T0 + 6 * MINUTE, "Nine sessions shipped today. The larger on
 
 out();
 out("=== an order, and a command from the Mac's own list");
-await you("/do mac pull the repos and say what changed", T0 + 10 * MINUTE);
+await you("pull the repos and say what changed", T0 + 10 * MINUTE);
 await press("Run on Mac", `g:${lastJob()}:macbook-pro-15-4`, T0 + 11 * MINUTE, false);
 await computer(MAC, T0 + 12 * MINUTE, "Pulled 14 repos. 2 changed: juw12/bots (3 commits, 0.7.0) and juw12/cairn (1 commit, build 120). Nothing else was touched.");
-await you("/run", T0 + 20 * MINUTE);
+await press("Run a command", "m:run", T0 + 20 * MINUTE);
 await press("Mac: sync", "a:macbook-pro-15-4:sync", T0 + 21 * MINUTE, false);
 await computer(MAC, T0 + 22 * MINUTE, "Brain synced with private main.");
 
 out();
+out("=== 21:40, the ASUS has been at 99% of its processor for an hour");
+await status(ASUS, "ASUS", T0 + 40 * MINUTE, { limit: { state: "over", why: "processor 99% busy on average over the last 60 min (limit 75%)" }, problems: ["the load is over the limit: processor 99% busy on average over the last 60 min (limit 75%)"] });
+await you("asus how far is the lab run?", T0 + 41 * MINUTE);
+await press("Ask Mac instead", `g:${lastJob()}:macbook-pro-15-4`, T0 + 42 * MINUTE, false);
+await computer(MAC, T0 + 43 * MINUTE, "The lab's last note is from 21:10: run 14 of 20, no failures. I read the notes only; the ASUS itself I cannot see.");
+
+out();
 out("=== 22:10, something goes wrong on the ASUS; later the Mac goes to sleep");
 await status(ASUS, "ASUS", T0 + 70 * MINUTE, { problems: ["the session watcher stopped"] });
-await you("/alerts off", T0 + 71 * MINUTE);
+await press("Turn alerts off", "p:off", T0 + 71 * MINUTE, false);
 await status(ASUS, "ASUS", T0 + 170 * MINUTE);
 await you("mac is the tunnel still up?", T0 + 171 * MINUTE);
-await you("/do reboot", T0 + 172 * MINUTE);
+await you("restart the tunnel", T0 + 172 * MINUTE);
 await you("/help", T0 + 173 * MINUTE);
