@@ -1155,7 +1155,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(quiet["sent"][0]["body"]["text"], "Mac is quiet since 19:01 (asleep, off, or Cairn closed), so it cannot take this now. Try again when /status shows it on.")
         later = self.run_steps([*ABLE, hand_over("ASUS EXPERTBOOK P5405CSA", "ASUS", now=T0 + 3 * HOUR, can=["ask"]), said(42, "/do tidy up", 77, now=T0 + 3 * HOUR)])
         self.assertEqual(later["results"][-1]["sent"][0]["body"]["text"],
-                         "Mac would take this but is quiet (asleep, off, or Cairn closed), and ASUS does not take orders. Try again when it is on.")
+                         "Mac would take this but is quiet (asleep, off, or Cairn closed), and ASUS does not take orders. Send it again when /status shows Mac on.")
         nobody = self.run_steps([*TWO, said(42, "what is open", 76, now=T0 + MINUTE)])["results"][-1]
         self.assertEqual(nobody["sent"][0]["body"]["text"], "No computer takes questions from Telegram yet. On one of them: cairn telegram allow ask")
         self.assertNotIn("jobs", self.run_steps([*TWO, said(42, "what is open", 76, now=T0 + MINUTE)])["kept"])

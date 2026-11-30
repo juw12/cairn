@@ -216,3 +216,56 @@ Slop check: 0 blockers, 0 warnings (62 files).
 - Assumed: People keeps one primary action ("Look up"); zoom controls move bottom-left on phones.
 
 Not verified: a real daily Telegram message (no bot token yet), and the map on a physical phone (emulation only).
+
+---
+
+# Refine log: the Telegram bot, ask and tell (/hone, 30 Nov 2026, build 121)
+
+Request (Juwen, 30 Nov 21:13): "can i ask in telebot for sth like info, and ask to execute what stuff, /hone for
+moore useful features / commands". Artifact: `worker/cairn-telegram.js` and `cairn/telegram.py`, read as its
+user reads it through `bun worker/transcript.mjs` (a made-up evening in the chat).
+
+## Run queue
+
+- [x] Info without a computer in front of him: lists Live, Tasks, Handoffs (pictures in place, and commands)
+- [x] Ask: plain words or /ask, answered by a computer's AI app, told to change nothing
+- [x] Tell: /do after a press on Run; /run for commands listed on the computer
+- [x] Off until the owner says so on each computer (`cairn telegram allow`), once-only, expiry
+- [x] Alerts: something new that needs a look, once
+- [x] Tests, README of the Worker, build 121, pull request 122
+- [x] The Mac: allow ask and do, commands listed, looks once a minute
+- [ ] Live: the Worker deployed (only the ASUS reaches its Cloudflare account), one real question through Telegram
+- [x] Ship: GitHub, Obsidian, Cairn; profile and portfolio unchanged (they name no Telegram bot)
+
+## Assumptions
+
+- Assumed: "ask to execute stuff" means his own computers act on his word from the chat. Switched on for the
+  Mac in this run because he asked for it at the Mac; on the ASUS it is one command, left as a handoff.
+- Assumed: an order needs a second press, a question does not.
+- Assumed: alerts are on by default, held to one message a problem and six a day (he stopped a bot for spam on 29 Nov).
+- Assumed: this is the status bot (@cairn_live_bot). The Cairn bot of the bots plan (notes into the brain) is another bot.
+
+## Rubric R1 (frozen before the work)
+
+Gates: G1 `tests/test_telegram.py` passes with the Worker in Chromium. G2 only the paired chat is answered, a job
+reaches only the computer it names, a computer starts only what was switched on there. G3 a job starts once, an
+answer is handed in once. G4 the key, the token and a listed command's text never leave their place. G5 every
+refusal says why and what to type. G6 CI green and merged. G7 live: the deployed Worker says version 3 and a real
+question through it comes back.
+
+Soft, weighted: U useful from a phone 0.35, C clear and short 0.25, S safe to give a chat this power 0.20,
+E engineering 0.20, anchored at 4, 7 and 10.
+
+Judge: a separate model (OpenCode's, on the Mac), fresh context, shown only the rubric, a sheet of facts and the
+transcript of each version; both orders, a win counts when it holds in both.
+
+| Round | Change | Gates | U | C | S | E | Weighted | Pairwise | Kept? |
+|---|---|---|---|---|---|---|---|---|---|
+| v0 | the bot as it is live (build 120) | G2-G5 do not apply: it takes nothing | 4 | 4 | 8.5 | 7 | **5.5** | baseline | baseline |
+| 1 | lists, ask, do, run, allow, alerts | G1-G5 pass | 9 | 8.5 | 10 | 9 | **9.1** | v1 wins both orders | yes |
+| 2 | every wait says when the request is dropped; a refusal names the computer that can take it instead, or when to send it again; a command that ends well says what it printed, not "done" | G1-G5 pass | 8.5 | 9 | 9.5 | 8.5 | **8.8** (v1 by the same two judges: 8.45) | v2 wins both orders | yes (gain 0.38) |
+
+**Stop reason:** done for the loop (gates G1 to G5 pass, 8.8 >= 8.5). G6 and G7 are in the run queue above.
+
+What the judges asked for and was not done: orders in plain words (a message that reads like an order is offered
+with the Run button without /do), and /ask, /do and /alerts as buttons under each reply. Both are new features.

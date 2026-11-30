@@ -1370,7 +1370,7 @@ async function chatAsks(env, fetchImpl, now, bot, chatId, messageId, kind, said)
   if (!named && !able.length) {
     const on = model.pcs.filter((pc) => pc.state === "on" || pc.state === "idle");
     const asleep = model.pcs.filter((pc) => pc.state === "quiet" && Array.isArray(pc.facts.can) && pc.facts.can.includes(kind));
-    if (asleep.length && on.length) return say(`${asleep.map((pc) => pc.short).join(" and ")} would take this but is quiet (asleep, off, or Cairn closed), and ${on.map((pc) => pc.short).join(" and ")} does not take ${KINDS[kind]}. Try again when it is on.`);
+    if (asleep.length && on.length) return say(`${asleep.map((pc) => pc.short).join(" and ")} would take this but is quiet (asleep, off, or Cairn closed), and ${on.map((pc) => pc.short).join(" and ")} does not take ${KINDS[kind]}. Send it again when /status shows ${asleep[0].short} on.`);
     return say(on.length ? `No computer takes ${KINDS[kind]} from Telegram yet. On one of them: cairn telegram allow ${kind}` : "Every computer is quiet (asleep, off, or Cairn closed), so nothing can take this now. /status shows when each was last heard.");
   }
   const jobs = await jobsHeld(env, now);
