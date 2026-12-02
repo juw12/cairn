@@ -515,6 +515,12 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(page.locator(".plugin-error").count(), 0)
         # Views: calendar and stats appear in the sidebar and render.
         page.click('#nav [data-go="plugin:calendar:calendar"]')
+        page.wait_for_selector(".cal-grid")
+        # The calendar opens on today's month; the demo brain's journal entry is in November 2026.
+        for _ in range(240):
+            if page.locator('.cal-cell[data-cal-day="2026-11-04"]').count():
+                break
+            page.click('[data-cal-move="-1"]')
         page.wait_for_selector('.cal-cell.has[data-cal-day="2026-11-04"]')
         page.click('#nav [data-go="plugin:writing-stats:stats"]')
         page.wait_for_selector(".ws-tiles")
