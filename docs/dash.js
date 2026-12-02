@@ -338,10 +338,13 @@ function drawStatus() {
   if (!status) return;
   const page = status.pages.find((p) => p.id === current);
   const heartbeat = (status.heartbeatSeconds || 600) * 1000;
-  const pcQuiet = Date.now() - Date.parse(status.published) > heartbeat * 2.5;
+  // Each page comes from one computer, and only that computer can refresh it. An older status.json
+  // names one computer for all pages.
+  const pc = (page && status.pcs?.[page.pcId]) || { name: status.pc, published: status.published };
+  const pcQuiet = Date.now() - Date.parse(pc.published) > heartbeat * 2.5;
   const parts = [];
   if (page?.updated) parts.push(`${esc(page.title)} updated ${ago(page.updated)}`);
-  if (pcQuiet) parts.push(`<span class="warn">PC last checked in ${ago(status.published)}${status.pc ? ` (${esc(status.pc)})` : ""}</span>`);
+  if (pcQuiet) parts.push(`<span class="warn">${esc(pc.name || "The PC")} last sent its pages ${ago(pc.published)}; this page waits for that computer</span>`);
   if (page?.error && page.sha) parts.push(`<span class="warn">${esc(page.error)}</span>`);
   if (lastError) parts.push(`<span class="warn">${esc(lastError)}</span>`);
   if (actionNote) parts.unshift(`<strong>${esc(actionNote)}</strong>`);
