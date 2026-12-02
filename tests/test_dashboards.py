@@ -56,6 +56,17 @@ class FakeGitHub:
         if method == "POST" and path == "/git/refs":
             self.refs[body["ref"].rsplit("/", 1)[1]] = body["sha"]
             return 201, {}, {}
+        if method == "GET" and path.startswith("/git/ref/heads/"):
+            name = path.rsplit("/", 1)[1]
+            if name not in self.refs:
+                return 404, {"message": "Not Found"}, {}
+            return 200, {"object": {"sha": self.refs[name]}}, {}
+        if method == "GET" and path.startswith("/contents/"):
+            name, _, commit = path[len("/contents/"):].partition("?ref=")
+            files = {item["path"]: item["sha"] for item in self.trees[self.commits[commit]["tree"]]}
+            if name not in files:
+                return 404, {"message": "Not Found"}, {}
+            return 200, {"sha": files[name], "content": base64.b64encode(self.blobs[files[name]]).decode()}, {}
         return 404, None, {}
 
     def branch_files(self) -> dict[str, bytes]:
@@ -525,6 +536,143 @@ class ScheduleTest(unittest.TestCase):
         self.assertIn("-Trigger @($trigger, $logon)", script)
         self.assertIn("-StartWhenAvailable", script)
         self.assertIn("-DontStopIfGoingOnBatteries", script)
+
+
+class SeveralComputersTests(unittest.TestCase):
+    """Two computers publish to one branch: each replaces its own pages and keeps the other's."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.now = 1_000_000.0
+        self.gh = FakeGitHub()
+        self.page_a = self.tmp / "a.html"
+        self.page_a.write_text("<p>A1</p>", encoding="utf-8")
+        self.page_b = self.tmp / "b.html"
+        self.page_b.write_text("<p>B1</p>", encoding="utf-8")
+        self.asus = {"id": "asus-1a2b", "name": "ASUS"}
+        self.mac = {"id": "mac-3c4d", "name": "Mac"}
+
+    def publish(self, device, pages, force=False):
+        """One publish from one computer, with that computer's own saved state."""
+        state = self.tmp / f"state-{device.get('id') or device['name']}.json"
+        with mock.patch.object(dashboards, "state_path", return_value=state):
+            entries, files = dashboards.collect(pages)
+            return dashboards.Publisher(self.gh, device, clock=lambda: self.now).publish(entries, files, force)
+
+    def status(self):
+        return json.loads(self.gh.branch_files()["status.json"])
+
+    def alpha(self):
+        return [{"id": "alpha", "title": "Alpha", "file": str(self.page_a)}]
+
+    def beta(self):
+        return [{"id": "beta", "title": "Beta", "file": str(self.page_b)}]
+
+    def test_each_computer_keeps_the_pages_of_the_other(self):
+        self.publish(self.asus, self.alpha())
+        self.now += 120
+        self.publish(self.mac, self.beta())
+        branch, status = self.gh.branch_files(), self.status()
+        self.assertEqual(branch["alpha.html"], b"<p>A1</p>")
+        self.assertEqual(branch["beta.html"], b"<p>B1</p>")
+        self.assertEqual([(p["id"], p["pc"], p["pcId"]) for p in status["pages"]],
+                         [("alpha", "ASUS", "asus-1a2b"), ("beta", "Mac", "mac-3c4d")])
+        self.assertEqual(status["pcs"]["asus-1a2b"], {"name": "ASUS", "published": dashboards._iso(1_000_000.0)})
+        self.assertEqual(status["pcs"]["mac-3c4d"], {"name": "Mac", "published": dashboards._iso(1_000_120.0)})
+
+        # the first computer changes its page: the other's page and its time stay as they were
+        self.page_a.write_text("<p>A2</p>", encoding="utf-8")
+        self.now += 120
+        self.publish(self.asus, self.alpha())
+        branch, status = self.gh.branch_files(), self.status()
+        self.assertEqual(branch["alpha.html"], b"<p>A2</p>")
+        self.assertEqual(branch["beta.html"], b"<p>B1</p>")
+        self.assertEqual([p["id"] for p in status["pages"]], ["alpha", "beta"])  # the tabs keep their order
+        self.assertEqual(status["pcs"]["mac-3c4d"]["published"], dashboards._iso(1_000_120.0))
+        self.assertEqual(status["pcs"]["asus-1a2b"]["published"], dashboards._iso(1_000_240.0))
+
+    def test_pages_from_before_computers_were_named_stay_until_their_computer_publishes(self):
+        old = dashboards.Publisher(self.gh, {"name": "V257-NB"}, clock=lambda: self.now)
+        blob = old.upload_blob(b"<p>old lab</p>")
+        status = {"published": "2026-11-28T01:02:34+07:00", "pc": "V257-NB", "heartbeatSeconds": 600, "pages": [
+            {"id": "lab", "title": "Lab", "file": "lab.html", "sha": blob, "bytes": 14},
+            {"id": "beta", "title": "Beta", "file": "beta.html", "sha": blob, "bytes": 14},
+        ]}
+        tree = [{"path": "lab.html", "sha": blob}, {"path": "beta.html", "sha": blob},
+                {"path": "status.json", "sha": old.upload_blob(json.dumps(status).encode())}]
+        _, made, _ = self.gh.call("POST", f"/repos/{self.gh.repo}/git/trees", {"tree": tree})
+        _, commit, _ = self.gh.call("POST", f"/repos/{self.gh.repo}/git/commits", {"tree": made["sha"], "parents": []})
+        self.gh.refs[dashboards.BRANCH] = commit["sha"]
+
+        self.publish(self.mac, self.beta())  # the Mac takes over "beta", which that computer no longer has
+        branch, status = self.gh.branch_files(), self.status()
+        self.assertEqual(branch["lab.html"], b"<p>old lab</p>")
+        self.assertEqual(branch["beta.html"], b"<p>B1</p>")
+        self.assertEqual([(p["id"], p["pc"]) for p in status["pages"]], [("lab", "V257-NB"), ("beta", "Mac")])
+        self.assertEqual(status["pcs"]["name:V257-NB"], {"name": "V257-NB", "published": "2026-11-28T01:02:34+07:00"})
+
+        # that computer comes back with the same name and a relay id: its old page is replaced, not doubled
+        self.now += 60
+        self.page_a.write_text("<p>new lab</p>", encoding="utf-8")
+        self.publish({"id": "v257-9f9f", "name": "V257-NB"}, [{"id": "lab", "title": "Lab", "file": str(self.page_a)}])
+        status = self.status()
+        self.assertEqual([(p["id"], p["pcId"]) for p in status["pages"]], [("lab", "v257-9f9f"), ("beta", "mac-3c4d")])
+        self.assertEqual(set(status["pcs"]), {"v257-9f9f", "mac-3c4d"})
+        self.assertEqual(self.gh.branch_files()["lab.html"], b"<p>new lab</p>")
+
+    def test_a_page_taken_off_a_computers_list_goes_and_the_others_stay(self):
+        self.publish(self.asus, self.alpha() + [{"id": "gamma", "title": "Gamma", "file": str(self.page_b)}])
+        self.publish(self.mac, self.beta())
+        self.now += 60
+        self.publish(self.asus, self.alpha())
+        self.assertEqual(set(self.gh.branch_files()), {"alpha.html", "beta.html", "status.json"})
+        self.assertEqual([p["id"] for p in self.status()["pages"]], ["alpha", "beta"])
+
+    def test_a_publish_from_another_computer_in_between_is_not_lost(self):
+        self.publish(self.asus, self.alpha())
+        self.publish(self.mac, self.beta())
+        self.page_a.write_text("<p>A2</p>", encoding="utf-8")
+        self.page_b.write_text("<p>B2</p>", encoding="utf-8")
+        self.now += 60
+        publisher = dashboards.Publisher(self.gh, self.asus, clock=lambda: self.now)
+        make, raced = publisher.commit, []
+
+        def commit_while_the_mac_publishes(*args):
+            sha = make(*args)
+            if not raced:
+                raced.append(True)
+                self.publish(self.mac, self.beta())  # lands after this commit was made, before the branch moves
+            return sha
+
+        with mock.patch.object(dashboards, "state_path", return_value=self.tmp / "state-asus-1a2b.json"), \
+                mock.patch.object(publisher, "commit", side_effect=commit_while_the_mac_publishes):
+            publisher.publish(*dashboards.collect(self.alpha()))
+        branch = self.gh.branch_files()
+        self.assertEqual(branch["alpha.html"], b"<p>A2</p>")
+        self.assertEqual(branch["beta.html"], b"<p>B2</p>")
+
+    def test_a_blob_github_no_longer_has_is_sent_again(self):
+        self.publish(self.asus, self.alpha())
+        sha = dashboards.git_blob_sha(self.page_a.read_bytes())
+        del self.gh.blobs[sha]
+        real = self.gh.call
+
+        def call(method, path, body=None, etag=""):
+            if method == "POST" and path.endswith("/git/trees") and any(i["sha"] not in self.gh.blobs for i in body["tree"]):
+                return 422, {"message": "tree.sha is not a valid blob"}, {}
+            return real(method, path, body, etag)
+
+        self.now += dashboards.HEARTBEAT_SECONDS + 1
+        with mock.patch.object(self.gh, "call", side_effect=call):
+            self.assertEqual(self.publish(self.asus, self.alpha()), "published")
+        self.assertEqual(self.gh.branch_files()["alpha.html"], b"<p>A1</p>")
+
+    def test_one_computer_alone_publishes_as_before(self):
+        self.publish(self.asus, self.alpha() + self.beta())
+        status = self.status()
+        self.assertEqual(status["pc"], "ASUS")
+        self.assertEqual(status["published"], status["pcs"]["asus-1a2b"]["published"])
+        self.assertEqual([p["id"] for p in status["pages"]], ["alpha", "beta"])
 
 
 if __name__ == "__main__":

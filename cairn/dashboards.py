@@ -27,6 +27,12 @@ decides what a name may do: the command must refuse every name it does not know.
 The list lives in ~/.cairn/dashboards.json. Every publish replaces the branch with one fresh commit
 (no history), so the repo doesn't grow by a full dashboard every few minutes. The repo must stay
 private: the pages can hold personal data.
+
+Several computers can publish to the same branch. Each one replaces only its own pages and keeps the
+pages the others published as they are, so one computer can show Millennium and another Pocket Meter
+on the same phone page. status.json names the computer of every page ("pc", "pcId") and when each
+computer last published ("pcs"), so the phone can say which computer went quiet. A page id belongs
+to one computer: the computer that publishes an id takes that page over.
 """
 
 from __future__ import annotations
@@ -67,6 +73,7 @@ ACTIONS_AT_ONCE = 4
 RESULT_KEEP_S = 24 * 3600
 SWEEP_EVERY_S = 3600
 BUILD_WAIT_S = 5 * 60
+PUBLISH_TRIES = 3  # another computer published in the same second: merge with its pages again
 
 
 def config_path() -> Path:
@@ -232,8 +239,46 @@ def collect(pages: list[dict], spawn=subprocess.Popen, clock=time.time, build: b
     return entries, files
 
 
+def device_key(device: dict) -> str:
+    """What a computer is called in status.json: its relay id, or its name where it has no id."""
+    return str(device.get("id") or "") or f"name:{device.get('name') or ''}"
+
+
+def merge_pages(mine: list[dict], device: dict, old: dict, published: str) -> tuple[list[dict], dict]:
+    """The pages for the phone: this computer's own pages, plus the pages other computers published,
+    which stay as they are. `old` is the status.json on GitHub now. Returns the pages and, for each
+    computer that has a page, its name and when it last published.
+
+    A page already on the phone keeps its place in the row of tabs; a new one goes to the end. A page
+    this computer published before and no longer lists is taken off. A status.json written before
+    computers were named per page has one "pc" and one "published" for all of its pages."""
+    key, name = device_key(device), str(device.get("name") or "")
+    old_pages = [page for page in old.get("pages") or [] if isinstance(page, dict) and page.get("id")]
+    old_pcs = old.get("pcs") if isinstance(old.get("pcs"), dict) else {}
+    own = {entry["id"]: {**entry, "pc": name, "pcId": key} for entry in mine}
+    pages: list[dict] = []
+    pcs: dict[str, dict] = {}
+    for page in old_pages:
+        if page["id"] in own:
+            pages.append(own.pop(page["id"]))
+            continue
+        their_name = str(page.get("pc") or old.get("pc") or "")
+        their_key = str(page.get("pcId") or "") or f"name:{their_name}"
+        if their_key == key or (not page.get("pcId") and their_name == name):
+            continue  # this computer's own page, no longer on its list
+        if not page.get("sha") or not page.get("file"):
+            continue  # nothing to show for it: its computer lists it again with its next publish
+        pages.append({**page, "pc": their_name, "pcId": their_key})
+        seen = old_pcs.get(their_key) if isinstance(old_pcs.get(their_key), dict) else {}
+        pcs[their_key] = {"name": their_name, "published": str(seen.get("published") or old.get("published") or "")}
+    pages.extend(own.values())
+    if mine:
+        pcs[key] = {"name": name, "published": published}
+    return pages, pcs
+
+
 class Publisher:
-    """Replaces the `dashboards` branch with one orphan commit holding the newest pages."""
+    """Replaces the `dashboards` branch with one orphan commit holding the newest pages of every computer."""
 
     def __init__(self, github: relay.GitHub, device: dict | None = None, clock=time.time) -> None:
         self.gh = github
@@ -250,6 +295,26 @@ class Publisher:
             raise relay.RelayError(f"uploading a page: GitHub answered {status}")
         return result["sha"]
 
+    def branch_now(self) -> tuple[str, dict]:
+        """The branch's commit on GitHub now and the status.json in it ("" and {} before the first publish)."""
+        status, ref = self._api("GET", f"/git/ref/heads/{BRANCH}")
+        if status == 404:
+            return "", {}
+        try:
+            head = ref["object"]["sha"]
+        except (KeyError, TypeError):
+            raise relay.RelayError(f"reading the {BRANCH} branch: GitHub answered {status}") from None
+        status, data = self._api("GET", f"/contents/{STATUS_FILE}?ref={head}")
+        if status == 404:
+            return head, {}
+        if status != 200 or not isinstance(data, dict):
+            raise relay.RelayError(f"reading the pages on GitHub: GitHub answered {status}")
+        try:
+            old = json.loads(base64.b64decode(data.get("content") or "").decode("utf-8-sig"))
+        except ValueError:
+            old = {}
+        return head, old if isinstance(old, dict) else {}
+
     def point_branch(self, commit: str) -> None:
         status, _ = self._api("PATCH", f"/git/refs/heads/{BRANCH}", {"sha": commit, "force": True})
         if status in (404, 422):  # first publish: the branch doesn't exist yet
@@ -265,38 +330,60 @@ class Publisher:
         fingerprint = hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
         if not force and state.get("fingerprint") == fingerprint and now - state.get("published", 0) < HEARTBEAT_SECONDS:
             return "unchanged"
-        known: dict[str, str] = state.get("blobs", {})  # blobs in the branch right now: safe to reuse
-        tree = []
+        known: dict[str, str] = state.get("blobs", {})  # this computer's blobs in the branch: safe to reuse
+        own = []
         for name, data in files.items():
             sha = git_blob_sha(data)
             if known.get(name) != sha:
                 sha = self.upload_blob(data)
-            tree.append({"path": name, "mode": "100644", "type": "blob", "sha": sha})
+            own.append({"path": name, "mode": "100644", "type": "blob", "sha": sha})
+        published = _iso(now)
+        head, old = self.branch_now()
+        for _ in range(PUBLISH_TRIES):
+            commit = self.commit(entries, own, old, published, files)
+            newest, newer = self.branch_now()
+            if newest == head:  # no other computer published while this commit was made
+                break
+            head, old = newest, newer
+        self.point_branch(commit)
+        _write_json(state_path(), {
+            "fingerprint": fingerprint,
+            "published": now,
+            "blobs": {item["path"]: item["sha"] for item in own},
+        })
+        return "published"
+
+    def commit(self, entries: list[dict], own: list[dict], old: dict, published: str, files: dict[str, bytes]) -> str:
+        """One commit with this computer's pages and the pages of the other computers in `old`."""
+        pages, pcs = merge_pages(entries, self.device, old, published)
+        mine = {item["path"] for item in own}
+        others = [{"path": page["file"], "mode": "100644", "type": "blob", "sha": page["sha"]}
+                  for page in pages if page["file"] not in mine and page.get("pcId") != device_key(self.device)]
         status = {
-            "published": _iso(now),
+            "published": published,
             "pc": self.device.get("name") or "",
             "heartbeatSeconds": HEARTBEAT_SECONDS,
-            "pages": entries,
+            "pcs": pcs,
+            "pages": pages,
         }
         status_data = json.dumps(status, indent=2).encode("utf-8")
-        tree.append({"path": STATUS_FILE, "mode": "100644", "type": "blob", "sha": self.upload_blob(status_data)})
-        code, made = self._api("POST", "/git/trees", {"tree": tree})
+        status_item = {"path": STATUS_FILE, "mode": "100644", "type": "blob", "sha": self.upload_blob(status_data)}
+        code, made = self._api("POST", "/git/trees", {"tree": own + others + [status_item]})
+        if code == 422 and files:
+            # A page GitHub no longer has (this computer's saved list of its blobs was out of date): send them all.
+            for item in own:
+                item["sha"] = self.upload_blob(files[item["path"]])
+            code, made = self._api("POST", "/git/trees", {"tree": own + others + [status_item]})
         if code != 201 or not isinstance(made, dict):
             raise relay.RelayError(f"saving the pages: GitHub answered {code}")
         code, commit = self._api("POST", "/git/commits", {
-            "message": f"Dashboards from {self.device.get('name') or 'this PC'} at {status['published']}",
+            "message": f"Dashboards from {self.device.get('name') or 'this PC'} at {published}",
             "tree": made["sha"],
             "parents": [],
         })
         if code != 201 or not isinstance(commit, dict):
             raise relay.RelayError(f"saving the pages: GitHub answered {code}")
-        self.point_branch(commit["sha"])
-        _write_json(state_path(), {
-            "fingerprint": fingerprint,
-            "published": now,
-            "blobs": {item["path"]: item["sha"] for item in tree if item["path"] != STATUS_FILE},
-        })
-        return "published"
+        return commit["sha"]
 
 
 def publish(force: bool = False, spawn=subprocess.Popen, build: bool = True) -> tuple[str, list[dict]]:

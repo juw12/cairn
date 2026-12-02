@@ -3,6 +3,13 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 123 (2026-12-02): Dashboards on the phone from more than one computer
+
+- Two computers can show their dashboards on the same phone page. Each computer replaces only its own pages when it publishes and keeps the pages of the others as they are. Why: Pocket Meter moved to the Mac and Millennium stayed on the ASUS, and a publish used to replace the whole list, so the last computer to publish would have taken the other's tab off the phone. A page keeps its place in the row of tabs ([#125](https://github.com/juw12/cairn/pull/125))
+- The phone names the computer a page waits for. Under a tab whose computer went quiet it now reads, for example, 'ASUS last sent its pages 5 d ago; this page waits for that computer', and a tab whose computer is on stays without the warning. Before, one line 'PC last checked in 5 d ago' stood under every tab and did not say that only that computer can refresh the page ([#125](https://github.com/juw12/cairn/pull/125))
+- A page id belongs to one computer. The computer that publishes an id takes that page over, which is how a page moves from one computer to another; a page a computer took off its own list goes with its next publish. Two computers that publish in the same moment do not lose each other's page: the publish looks at the branch again before it moves it ([#125](https://github.com/juw12/cairn/pull/125))
+- What it does not do: a computer that no longer publishes anything leaves its last pages on the phone, marked with how long ago it sent them, until a computer publishes the same id. Every computer needs this build before two of them publish: an older build still replaces the whole list. Scheduling is still Windows only (cairn dashboards schedule); on a Mac a launch agent runs cairn dashboards publish ([#125](https://github.com/juw12/cairn/pull/125))
+
 ## Build 122 (2026-11-30): The Telegram bot: orders in plain words, the load limit, and buttons instead of commands
 
 - An order no longer needs /do. Plain words that begin like one (pull the repos, restart the tunnel, please update the app; not when they end in a question mark) are offered with the Run on ... button, and with Only answer beside it for when it was a question after all. Nothing starts without the press. Where no computer takes orders the words stay a question ([#123](https://github.com/juw12/cairn/pull/123))
