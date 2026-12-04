@@ -3,6 +3,15 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 124 (2026-12-04): The Projects page shows the market: prices and listings from Makerstall
+
+- A project the maker put a price on shows that price on its card, in the maker's own words ($5 or free, Free), with the launch sites it is listed on and the link to pay. Why: the ranking said how good each project is, and what it costs and where it is on sale was only on Makerstall, a second app to open for the same list of repos ([#126](https://github.com/juw12/cairn/pull/126))
+- A Market block on the page counts the projects with a price, free to use and listed, shows the next five launch dates and opens the maker's stall on Makerstall. A Market row in the filter narrows the list to those with a price, free to use or listed on a launch site. The block can be folded, moved and hidden like the others ([#126](https://github.com/juw12/cairn/pull/126))
+- Cairn keeps no price list of its own. It reads the file Makerstall reads: makerstall.json in the maker's profile repo, or the copy Makerstall hosts for that maker. A price changed there shows in both apps. The answer is kept for an hour and when Makerstall cannot be reached; Re-rank reads it again at once. A price never changes a score ([#126](https://github.com/juw12/cairn/pull/126))
+- A repo's page shows its price and a link to the stall. With Keep a ranking note in the brain on, the note gets a Price column when any project has a price, so the assistants that read the brain know the prices too ([#126](https://github.com/juw12/cairn/pull/126))
+- An address can name whose projects to rank: #/projects/juw12 opens that ranking and #/projects/juw12/cairn that repo's page, for anyone, without a brain or a sign-in and without changing the owner this device remembers. Makerstall links here from a stall ([#126](https://github.com/juw12/cairn/pull/126))
+- What it does not do: Cairn does not set or change a price (that is done in the maker's file, with Makerstall), takes no payment and counts no sales. Text in a maker's file is cut to length and shown as plain text, and only https links are kept ([#126](https://github.com/juw12/cairn/pull/126))
+
 ## Build 123 (2026-12-02): Dashboards on the phone from more than one computer
 
 - Two computers can show their dashboards on the same phone page. Each computer replaces only its own pages when it publishes and keeps the pages of the others as they are. Why: Pocket Meter moved to the Mac and Millennium stayed on the ASUS, and a publish used to replace the whole list, so the last computer to publish would have taken the other's tab off the phone. A page keeps its place in the row of tabs ([#125](https://github.com/juw12/cairn/pull/125))

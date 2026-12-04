@@ -863,6 +863,9 @@ async function boot() {
   }
   const mode = localStorage.getItem("cairn.mode");
   if (mode === "demo") return start(new DemoStore());
+  // A link to a ranking or to a repo's page (#/projects/juw12, #/projects/juw12/cairn: a Makerstall stall links
+  // here) needs no brain: it opens for a visitor, and nothing is saved on this device.
+  if (mode !== "folder" && /^#\/projects\/[^/]/.test(location.hash)) return start(new VisitorStore());
   showWelcome(mode === "folder" ? await FolderStore.remembered() : null);
 }
 

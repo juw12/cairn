@@ -53,11 +53,40 @@ def start_static_server() -> tuple[ThreadingHTTPServer, str]:
     return server, f"http://127.0.0.1:{server.server_address[1]}/"
 
 
+MAKERSTALL = "https://juw12.github.io/makerstall/**"
+
+
+def no_market(route) -> None:
+    """Makerstall as a test sees it unless it answers that site itself: up, and hosting no maker's price list."""
+    headers = {"Access-Control-Allow-Origin": "*", "Content-Type": "application/json"}
+    route.fulfill(status=200, headers=headers, body=json.dumps({"makers": []}))
+
+
+def keep_market_offline(browser):
+    """The Projects page reads prices from the Makerstall site (docs/market.js). No test may reach the real one:
+    its answer changes by the hour, and a computer without a network would fail. A test that needs prices
+    adds its own route for MAKERSTALL after opening the context (the route added last answers first)."""
+    new_context, new_page = browser.new_context, browser.new_page
+
+    def context(*args, **kwargs):
+        made = new_context(*args, **kwargs)
+        made.route(MAKERSTALL, no_market)
+        return made
+
+    def page(*args, **kwargs):
+        made = new_page(*args, **kwargs)
+        made.route(MAKERSTALL, no_market)
+        return made
+
+    browser.new_context, browser.new_page = context, page
+    return browser
+
+
 def launch_browser(playwright):
     """Bundled Chromium if installed, else the system's Edge or Chrome."""
     for options in ({}, {"channel": "msedge"}, {"channel": "chrome"}):
         try:
-            return playwright.chromium.launch(**options)
+            return keep_market_offline(playwright.chromium.launch(**options))
         except Exception:  # noqa: BLE001 - try the next browser
             continue
     raise RuntimeError("no Chromium-based browser available for Playwright")

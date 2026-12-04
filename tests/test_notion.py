@@ -305,7 +305,7 @@ class NotionAndProjectsTests(unittest.TestCase):
         board = '.vibe-board[data-page="projects"]'
         order = lambda: page.eval_on_selector_all(f"{board} .vibe-panel", "els => els.map((e) => e.dataset.panel)")
         folded = lambda: page.eval_on_selector_all(f"{board} .vibe-panel.folded", "els => els.map((e) => e.dataset.panel)")
-        self.assertEqual(order(), ["dashboard", "recap", "ranking", "scoring"])
+        self.assertEqual(order(), ["dashboard", "recap", "market", "ranking", "scoring"])
         self.assertEqual(folded(), ["scoring"], "the explanation of the score starts folded")
         # Dashboard: the numbers of the ranking. Recap: the focus pick first.
         tiles = page.eval_on_selector_all(f'{board} [data-panel="dashboard"] .figure', "els => els.map((e) => e.innerText.replace(/\\s+/g, ' ').trim())")
@@ -331,7 +331,7 @@ class NotionAndProjectsTests(unittest.TestCase):
         # Reset puts the default order back for this page.
         page.click(f'[data-action="vibe-layout-reset"][data-page="projects"]')
         page.wait_for_function("() => document.querySelector('.vibe-board[data-page=projects] .vibe-panel').dataset.panel === 'dashboard'")
-        self.assertEqual(order(), ["dashboard", "recap", "ranking", "scoring"])
+        self.assertEqual(order(), ["dashboard", "recap", "market", "ranking", "scoring"])
         self.assertEqual(self.errors, [])
 
     # ------------------------------------------------------------------ categories, A to Z, the filter, hidden blocks
@@ -485,19 +485,19 @@ class NotionAndProjectsTests(unittest.TestCase):
         chips = lambda: page.eval_on_selector_all(f"{hidden_line} .chip", "els => els.map((e) => e.textContent.replace(/\\s+/g, ' ').trim())")
         self.assertEqual(page.locator(hidden_line).count(), 0, "nothing hidden: no line")
         # Every block has a Hide button.
-        self.assertEqual(page.locator(f"{board} .vp-hide").count(), 4)
+        self.assertEqual(page.locator(f"{board} .vp-hide").count(), 5)
 
         page.click(f'{board} .vp-hide[data-panel="dashboard"]')
-        self.assertEqual(order(), ["recap", "ranking", "scoring"])
+        self.assertEqual(order(), ["recap", "market", "ranking", "scoring"])
         self.assertEqual(chips(), ["Dashboard +"])
         self.assertEqual(page.evaluate("() => document.activeElement.dataset.panel"), "dashboard", "focus goes to the chip that brings it back")
         page.wait_for_function("() => /^projects-hidden: dashboard$/m.test(window.cairn.state.files.find((f) => f.path === 'CAIRN-LAYOUT.md')?.text || '')")
-        self.assertRegex(layout(), r"(?m)^projects-order: dashboard, recap, ranking, scoring$", "a hidden block keeps its place")
+        self.assertRegex(layout(), r"(?m)^projects-order: dashboard, recap, market, ranking, scoring$", "a hidden block keeps its place")
         self.assertNotRegex(layout(), r"(?m)^vibe-hidden:", "a page with nothing hidden gets no such line")
 
         # A second one joins the line. Another page is untouched.
         page.click(f'{board} .vp-hide[data-panel="scoring"]')
-        self.assertEqual(order(), ["recap", "ranking"])
+        self.assertEqual(order(), ["recap", "market", "ranking"])
         self.assertEqual(chips(), ["Dashboard +", "How the score works +"])
         page.click('.hub-tabs [data-go="vibe"]')
         page.wait_for_selector('.vibe-board[data-page="vibe"] .vibe-panel')
@@ -509,22 +509,22 @@ class NotionAndProjectsTests(unittest.TestCase):
         page.wait_for_function("() => /^projects-hidden: dashboard, scoring$/m.test(window.cairn.state.files.find((f) => f.path === 'CAIRN-LAYOUT.md')?.text || '')")
         page.reload(wait_until="domcontentloaded")
         page.wait_for_selector(".proj-card")
-        self.assertEqual(order(), ["recap", "ranking"])
+        self.assertEqual(order(), ["recap", "market", "ranking"])
 
         # One press shows a block again, in the place it had.
         page.click(f'{hidden_line} [data-action="vibe-panel-show"][data-panel="dashboard"]')
-        self.assertEqual(order(), ["dashboard", "recap", "ranking"])
+        self.assertEqual(order(), ["dashboard", "recap", "market", "ranking"])
         page.wait_for_function("() => /^projects-hidden: scoring$/m.test(window.cairn.state.files.find((f) => f.path === 'CAIRN-LAYOUT.md')?.text || '')")
         # Show all, and Reset layout, bring everything back.
         page.click(f'{board} .vp-hide[data-panel="recap"]')
         page.click(f'{hidden_line} [data-action="vibe-panel-show-all"]')
-        self.assertEqual(order(), ["dashboard", "recap", "ranking", "scoring"])
+        self.assertEqual(order(), ["dashboard", "recap", "market", "ranking", "scoring"])
         self.assertEqual(page.locator(hidden_line).count(), 0)
         page.click(f'{board} .vp-hide[data-panel="ranking"]')
         self.assertEqual(page.locator(".proj-card").count(), 0)
         page.click('[data-action="vibe-layout-reset"][data-page="projects"]')
         page.wait_for_selector(".proj-card")
-        self.assertEqual(order(), ["dashboard", "recap", "ranking", "scoring"])
+        self.assertEqual(order(), ["dashboard", "recap", "market", "ranking", "scoring"])
         page.wait_for_function("() => !/^projects-hidden:/m.test(window.cairn.state.files.find((f) => f.path === 'CAIRN-LAYOUT.md')?.text || '')")
         self.assertEqual(self.errors, [])
 

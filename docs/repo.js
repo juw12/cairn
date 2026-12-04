@@ -871,6 +871,8 @@ function head(entry, target) {
   const demo = meta ? String(meta.homepage || "").trim() || (meta.has_pages ? `https://${entry.owner}.github.io/${entry.name}/` : "") : "";
   const count = entry.index?.counts.get(folder);
   const branches = sharedFor(entry);
+  // What the maker asks for it, and the stall it is sold on (only on the repo's front page).
+  const offer = target.path ? null : offerOf(keptMarket(entry.owner), entry.name);
   const chips = meta
     ? [
         meta.private ? `<span>${icon("lock", "sm")} private</span>` : "",
@@ -879,6 +881,8 @@ function head(entry, target) {
         !target.path ? `<span>${icon("star", "sm")} ${meta.stargazers_count || 0}</span>` : "",
         // The push time is the repo's; a folder's own pushes are on its Pushes tab.
         !target.path ? `<span>pushed ${esc(relativeTime(Date.parse(meta.pushed_at || "")))}</span>` : "",
+        offer && offer.price.kind !== "unset" ? `<span class="pill proj-price price-${offer.price.kind}" title="The price on the maker's Makerstall stall">${esc(offer.price.label)}</span>` : "",
+        offer ? `<a href="${esc(stallUrl(entry.owner))}" target="_blank" rel="noopener noreferrer" title="${esc(offer.listings.length ? `Listed on ${offer.listings.map((item) => item.site).join(", ")}. ` : "")}The maker's stall: prices and links to get it">${icon("external", "sm")} on Makerstall</a>` : "",
         count && target.tab !== "file" && !wide ? `<span>${plural(count.files, "file")}</span>` : "",
         /^https?:\/\//.test(demo) && !target.path ? `<a href="${esc(demo)}" target="_blank" rel="noopener noreferrer">${icon("external", "sm")} live demo</a>` : "",
       ].filter(Boolean).join("")
@@ -1028,6 +1032,7 @@ function lookTab(entry, target) {
 
 // The Windows, Mac, iPhone and Android versions of the repo or the app folder being looked at.
 import { versionsSection } from "./platforms.js";
+import { keptMarket, loadMarket, offerOf, stallUrl } from "./market.js";
 
 function filesTab(entry, target) {
   const folder = target.path;
@@ -1258,9 +1263,21 @@ function threadView(entry, number) {
 }
 
 // The page for the repo in the address (see parseRepoHash). Called by the Projects view.
+// The owner's price list (market.js) is asked for once per visit; the page is drawn again when it is there.
+const marketAsked = new Set();
+function askMarket(owner) {
+  const key = owner.toLowerCase();
+  if (marketAsked.has(key)) return;
+  marketAsked.add(key);
+  loadMarket(owner).then(() => {
+    if (state.view === "projects" && parseRepoHash(location.hash)) renderView();
+  });
+}
+
 export function repoView(target) {
   const entry = entryFor(target);
   load(entry);
+  askMarket(entry.owner);
   if (!entry.index) {
     const message = entry.error
       ? `<div class="empty-state">${icon("github")}<h3>Couldn't open ${esc(entry.full)}</h3><p>${esc(entry.error)} A private repo opens only when you are signed in as someone who can read it.</p></div>`
