@@ -119,6 +119,13 @@ export function marketSummary(offers, today) {
   };
 }
 
+// How many offers in the maker's file belong to repos that are not on the page. The stall shows every repo of
+// the maker; a ranking may leave some out, so the two apps can count differently. `names` are the repos shown.
+export function offersElsewhere(market, names) {
+  const shown = new Set(names.map((name) => String(name).toLowerCase()));
+  return Object.keys(market?.projects || {}).filter((name) => !shown.has(name) && offerOf(market, name)).length;
+}
+
 // The maker's stall on Makerstall: every project with its price, for a buyer.
 export const stallUrl = (owner) => `${STALL_SITE}?u=${encodeURIComponent(owner)}`;
 

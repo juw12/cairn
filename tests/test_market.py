@@ -199,6 +199,7 @@ class MarketTests(unittest.TestCase):
                     offerKinds: ['cairn', 'rocket', 'old-thing', 'unpriced'].map((name) => M.offerKinds(M.offerOf(market, name))),
                     listings: market.projects.cairn.listings.map(M.listingText).concat(M.listingText({ site: 'Alone', status: '', date: '' })),
                     stall: M.stallUrl('juw12'),
+                    elsewhere: [['cairn', 'Rocket', 'old-thing', 'unpriced'], ['CAIRN'], [], ['not-a-repo', 'cairn', 'rocket', 'old-thing']].map((names) => M.offersElsewhere(market, names)).concat(M.offersElsewhere(null, ['cairn'])),
                     owners: ['juw12', 'a-b', '-a', 'a--b', 'a/b', '', 'x'.repeat(40), null].map(M.validOwner),
                     urls: ['https://example.com/a', 'http://example.com', 'javascript:alert(1)', 'https://localhost', '//example.com', 'https://example.com/' + 'a'.repeat(600), 7].map(M.safeUrl),
                 };
@@ -229,6 +230,7 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(result["offerKinds"], [["priced", "free", "listed"], ["priced", "listed"], ["free"], []])
         self.assertEqual(result["listings"], ["Product Hunt: scheduled, 5 Jan 2099", "TinyLaunch: live, 1 Nov 2020", "Alone"])
         self.assertEqual(result["stall"], "https://juw12.github.io/makerstall/?u=juw12")
+        self.assertEqual(result["elsewhere"], [1, 3, 4, 0, 0], "offers for repos that are not on the page, whatever the capitals")
         self.assertEqual(result["owners"], [True, True, False, False, False, False, False, False])
         self.assertEqual(result["urls"], ["https://example.com/a", "", "", "", "", "", ""])
         self.assertEqual(self.errors, [])
@@ -330,6 +332,8 @@ class MarketTests(unittest.TestCase):
         self.assertIn("cairn on Product Hunt", text)
         self.assertIn("last changed 2026-12-01", text)
         self.assertIn("A price never changes a score", text)
+        # The file prices one repo the ranking does not show; the block says why its count is not the stall's.
+        self.assertEqual(block.locator(".proj-market-elsewhere").inner_text(), "1 more on the stall is not ranked here. The ranking leaves out archived repos, forks and repos it cannot see.")
         stall = block.locator(".proj-market-actions a")
         self.assertEqual(stall.get_attribute("href"), "https://juw12.github.io/makerstall/?u=juw12")
         self.assertIn("Open @juw12's stall on Makerstall", stall.inner_text())
@@ -365,10 +369,21 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(page.locator('[data-action="projects-filter"][data-kind="market"]').count(), 0, "no Market row when there is nothing to choose")
         block = page.locator(f'{board} .vibe-panel[data-panel="market"]')
         self.assertIn("makerstall.json", block.inner_text())
+        self.assertEqual(block.locator(".proj-market-elsewhere").count(), 0)
         self.assertEqual(block.locator(".proj-market-actions a").get_attribute("href"), "https://juw12.github.io/makerstall/?u=juw12")
         # Nobody's file was asked for: the list of makers said there is none. Nothing failed in the console.
         self.assertEqual(sorted(set(self.stall_calls)), ["/makerstall/makers/index.json"])
         self.assertEqual(self.raw_calls, [])
+        self.assertEqual(self.errors, [])
+
+    def test_prices_only_on_repos_the_ranking_leaves_out_are_counted_not_shown(self):
+        page = self.open(hosted={"projects": {"gone": {"price": "$1"}, "Gone-Too": {"price": "free"}, "blank": {"price": ""}}})
+        board = '.vibe-board[data-page="projects"]'
+        block = page.locator(f'{board} .vibe-panel[data-panel="market"]')
+        page.wait_for_selector(f'{board} [data-panel="market"] .proj-market-elsewhere')
+        self.assertIn("no price or listing on these projects yet", block.inner_text())
+        self.assertTrue(block.locator(".proj-market-elsewhere").inner_text().startswith("2 more on the stall are not ranked here."))
+        self.assertEqual(page.locator(".proj-price").count(), 0)
         self.assertEqual(self.errors, [])
 
     def test_the_makers_own_file_in_the_profile_repo_wins(self):

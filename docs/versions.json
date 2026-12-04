@@ -2,6 +2,14 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 125,
+      "date": "2026-12-04",
+      "title": "The Market block says when the stall counts more projects than the ranking",
+      "changes": [
+        "When the maker's price file has prices or listings for repos that are not on the Projects page, the Market block says how many, and that the ranking leaves out archived repos, forks and repos it cannot see. Why: Makerstall counted 39 projects with a price for one maker and Cairn 30, and nothing on either page explained the nine (#128)"
+      ]
+    },
+    {
       "build": 124,
       "date": "2026-12-04",
       "title": "The Projects page shows the market: prices and listings from Makerstall",

@@ -15,7 +15,7 @@ import { REPO_URL, createNote, readOnly, saveNote, state } from "./state.js";
 import { renderView } from "./app.js";
 import { boardHtml, dashboardHtml, recapHtml } from "./vibelayout.js";
 import { openRepo, parseRepoHash, repoHash, repoView } from "./repo.js";
-import { MARKET_FILE, MARKET_KINDS, keptMarket, listingText, loadMarket, marketSummary, offerKinds, offerOf, stallUrl, validOwner } from "./market.js";
+import { MARKET_FILE, MARKET_KINDS, keptMarket, listingText, loadMarket, marketSummary, offerKinds, offerOf, offersElsewhere, stallUrl, validOwner } from "./market.js";
 
 const DAY = 86400000;
 const STALE_MS = 15 * 60 * 1000;
@@ -865,10 +865,16 @@ function projectsMarket(list) {
   if (!view.market) return { html: `<p class="muted">Reading the price list…</p>`, summary: "" };
   const mine = list.filter((p) => String(p.repo.owner?.login || "").toLowerCase() === owner.toLowerCase());
   const market = marketSummary(mine.map((p) => ({ name: p.repo.name, offer: p.offer })), new Date().toISOString().slice(0, 10));
+  // The stall counts every repo of the maker, this page only the ranked ones: say so when the numbers differ.
+  const elsewhere = offersElsewhere(view.market, mine.map((p) => p.repo.name));
+  const more = elsewhere
+    ? `<p class="muted small proj-market-more proj-market-elsewhere">${elsewhere} more on the stall ${elsewhere === 1 ? "is" : "are"} not ranked here. The ranking leaves out archived repos, forks and repos it cannot see.</p>`
+    : "";
   if (!market.onCounter) {
     return {
       html: `<p class="proj-lead">@${esc(owner)} has put no price or listing on these projects yet.</p>
         <p class="muted proj-foot proj-market-foot">Cairn reads them from <code>makerstall.json</code> in the repo <code>${esc(owner)}/${esc(owner)}</code>, the file Makerstall turns into a stall. One file, both apps.</p>
+        ${more}
         <p class="proj-market-actions">${stall}</p>`,
       summary: "no prices yet",
     };
@@ -892,6 +898,7 @@ function projectsMarket(list) {
       ${recapHtml(rows, "No launch date ahead.")}
       ${later > 0 ? `<p class="muted small proj-market-more">and ${later} more after ${esc(rows[rows.length - 1].when)}</p>` : ""}
       <p class="muted proj-foot proj-market-foot">Prices and listings are the maker's own, read from their Makerstall file${changed}. A price never changes a score. Each project shows its own below; the Market row of the filter narrows the list.</p>
+      ${more}
       <p class="proj-market-actions">${stall}</p>`,
     summary: [`${market.priced} with a price`, `${market.listed} listed`, next ? `next launch ${day(next.date)}` : ""].filter(Boolean).join(" · "),
   };
