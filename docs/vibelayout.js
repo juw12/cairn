@@ -39,6 +39,7 @@ const PAGES = {
     panels: [
       { id: "dashboard", label: "Dashboard" },
       { id: "recap", label: "Recap" },
+      { id: "market", label: "Market" },
       { id: "ranking", label: "Ranking" },
       { id: "scoring", label: "How the score works" },
     ],

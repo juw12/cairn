@@ -1,5 +1,5 @@
 // Network-first service worker: always fresh when online, still opens offline.
-const CACHE = "cairn-v123";
+const CACHE = "cairn-v124";
 // Offline voice models live in their own "cairn-voice-*" cache and survive app updates.
 const KEEP = (key) => key === CACHE || key.startsWith("cairn-voice");
 const SHELL = [
@@ -34,6 +34,7 @@ const SHELL = [
   "rank.js",
   "projects.js",
   "repo.js",
+  "market.js",
   "platforms.js",
   "database.js",
   "slash.js",
@@ -96,6 +97,9 @@ function freshRequest(request) {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== location.origin || url.pathname.includes("/api/")) return;
+  // Another site on the same host (Makerstall's price lists under juw12.github.io/makerstall/, read by market.js)
+  // is not Cairn's to keep or to answer for: without this, a failed request there would get Cairn's index.html.
+  if (!url.pathname.startsWith(new URL(self.registration.scope).pathname)) return;
   event.respondWith(
     fetch(freshRequest(event.request))
       .then((response) => {

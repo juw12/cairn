@@ -2048,6 +2048,13 @@ button.ov-tile[aria-pressed="true"]:not(:disabled) { border-color: var(--ink); b
 .proj-meta { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12.5px; color: var(--muted); }
 .proj-meta span, .proj-meta a { display: inline-flex; align-items: center; gap: 4px; color: inherit; }
 .proj-why, .proj-next { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }
+/* The market side: the price and the listings from the maker's Makerstall file (market.js) */
+.proj-price { font-size: 11.5px; }
+.price-paid, .price-choice { background: var(--journal-soft); color: var(--journal-ink); }
+.price-free { background: transparent; border: 1px solid var(--line-strong); color: var(--ink-2); }
+.proj-market { margin-top: 6px; row-gap: 2px; }
+.proj-market strong { font-weight: 600; color: var(--ink-2); }
+.proj-market a { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 .proj-next strong { color: var(--accent-ink); }
 .proj-scores { display: grid; gap: 6px; }
 .proj-overall { display: flex; align-items: baseline; gap: 6px; justify-content: flex-end; }
@@ -2647,6 +2654,9 @@ details.rc-section > summary .muted { margin-left: 4px; }
 .page-recap-empty { margin: 0; }
 .vp-body > .proj-lead:last-of-type { margin-bottom: 8px; }
 .vp-body > .proj-foot { margin-top: 0; }
+.vp-body > .proj-market-more { margin: 6px 0 0; }
+.vp-body > .proj-market-foot { margin: 14px 0 0; }
+.vp-body > .proj-market-actions { margin: 12px 0 0; }
 .vp-body > .lvl-summary { margin-top: 10px; }
 .vp-body > .my-brains > .section-title, .vp-body > .lb .lb-head > .section-title { display: none; }
 .vp-body > .lb .lb-head { justify-content: flex-end; }
@@ -2683,7 +2693,7 @@ details.rc-section > summary .muted { margin-left: 4px; }
   /* Found by the phone check on the Projects list: links 19 px tall, pills under 12 px. */
   .proj-meta a { min-height: 32px; padding: 0 2px; }
   .proj-title a { display: inline-flex; align-items: center; min-height: 32px; }
-  .proj-tier, .proj-cat, .proj-self { font-size: 12px; }
+  .proj-tier, .proj-cat, .proj-self, .proj-price { font-size: 12px; }
   .proj-group > summary { min-height: 44px; align-items: center; }
   .proj-auto { min-height: 32px; }
   /* Found on the way: Safari zooms the page in when a field under 16 px is tapped, and three links on the
