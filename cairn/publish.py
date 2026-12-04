@@ -35,6 +35,7 @@ from pathlib import Path
 from . import core
 
 API = "https://api.github.com"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # a console tool must not flash a window under pythonw
 BRAIN_TOPIC = "cairn-brain"
 ROOT = "brain/"
 MANIFEST = ROOT + ".cairn-published.json"
@@ -155,7 +156,7 @@ def _powershell_request(method: str, url: str, token: str, payload: bytes | None
             env["CAIRN_BODY_FILE"] = str(body_file)
         result = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_SCRIPT],
-            env=env, capture_output=True, text=True, timeout=120,
+            env=env, capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW,
         )
         if result.returncode != 0 or not out_file.exists():
             raise PublishError(f"Can't reach GitHub: {(result.stderr or result.stdout).strip()[:300]}")
@@ -226,7 +227,7 @@ def find_token() -> str:
         if os.environ.get(name):
             return os.environ[name]
     try:
-        result = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=20)
+        result = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired):
         result = None
     if result and result.returncode == 0 and result.stdout.strip():

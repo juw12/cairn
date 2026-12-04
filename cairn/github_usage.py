@@ -358,7 +358,8 @@ def account_token(account: str) -> str:
     stored: it goes straight into the calls for that account."""
     name = account_name(account)
     try:
-        result = subprocess.run(["gh", "auth", "token", "--hostname", "github.com", "--user", name], capture_output=True, text=True, timeout=20)
+        result = subprocess.run(["gh", "auth", "token", "--hostname", "github.com", "--user", name], capture_output=True, text=True, timeout=20,
+                                creationflags=publish.NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired):
         result = None
     if result and result.returncode == 0 and result.stdout.strip():

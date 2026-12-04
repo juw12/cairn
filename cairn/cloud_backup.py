@@ -257,7 +257,8 @@ def pack(source: Path, name: str, folder: Path, key: str, drop_source: bool = Fa
     archive = folder / f"{name}.7z"
     lock = [seven_zip(), "a", "-t7z", "-mx=1", "-mhe=on", f"-p{key}", f"-v{PIECE}", "-bso0", "-bsp0", str(archive)]
     entry: dict = {"name": name, "made": dt.datetime.now().isoformat(timespec="seconds")}
-    is_repo = subprocess.run([git(), "-C", str(source), "rev-parse", "--git-dir"], capture_output=True).returncode == 0
+    is_repo = subprocess.run([git(), "-C", str(source), "rev-parse", "--git-dir"], capture_output=True,
+                             creationflags=NO_WINDOW).returncode == 0
     if is_repo:
         if _run(git(), "-C", str(source), "rev-parse", "--is-shallow-repository") == "true":
             raise CloudError(f"{source} holds only part of its history; a backup from it would be incomplete.")

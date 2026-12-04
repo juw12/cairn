@@ -254,7 +254,7 @@ def check(brain: Brain, command: list[str], echo=print, session_slug: str = "") 
     last = ""
     process = subprocess.Popen(
         shown, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace",
+        text=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     assert process.stdout is not None
     for line in process.stdout:

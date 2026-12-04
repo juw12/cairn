@@ -110,6 +110,7 @@ def run_agent(agent: str, where: str, title: str, text: str, folder: Path, minut
         child = subprocess.Popen(
             command(agent, where, title, text, readonly), cwd=str(folder), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, encoding="utf-8", errors="replace", start_new_session=os.name != "nt",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except OSError as error:
         return "", f"it could not be started ({error})"
