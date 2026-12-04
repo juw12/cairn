@@ -728,7 +728,7 @@ def process_running(names=VECTOR_PROCESSES) -> bool:
         if os.name == "nt":
             output = subprocess.run(
                 ["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=20,
-                encoding="utf-8", errors="replace",
+                encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             ).stdout
             running = {line.split('","', 1)[0].strip('"').casefold() for line in output.splitlines() if line.startswith('"')}
             return bool(wanted & running)

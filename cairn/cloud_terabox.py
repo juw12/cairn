@@ -124,7 +124,8 @@ def stop_window(started: bool) -> None:
     if os.name == "nt":
         script = ("Get-CimInstance Win32_Process -Filter \"name='chrome.exe'\" | Where-Object { $_.CommandLine -like '*"
                   + str(profile()).replace("'", "''") + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
-        subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True)
+        subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     else:
         subprocess.run(["pkill", "-f", f"user-data-dir={profile()}"], capture_output=True)
     time.sleep(3)
