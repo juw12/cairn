@@ -5,7 +5,7 @@ the app shows the same list under Version history.
 
 ## Build 125 (2026-12-04): The Market block says when the stall counts more projects than the ranking
 
-- When the maker's price file has prices or listings for repos that are not on the Projects page, the Market block says how many, and that the ranking leaves out archived repos, forks and repos it cannot see. Why: Makerstall counted 39 projects with a price for one maker and Cairn 30, and nothing on either page explained the nine ([#127](https://github.com/juw12/cairn/pull/127))
+- When the maker's price file has prices or listings for repos that are not on the Projects page, the Market block says how many, and that the ranking leaves out archived repos, forks and repos it cannot see. Why: Makerstall counted 39 projects with a price for one maker and Cairn 30, and nothing on either page explained the nine ([#128](https://github.com/juw12/cairn/pull/128))
 
 ## Build 124 (2026-12-04): The Projects page shows the market: prices and listings from Makerstall
 
