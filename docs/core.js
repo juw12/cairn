@@ -864,9 +864,6 @@ export const STALE_DECISION_DAYS = 30;
 export const STALE_TASK_DAYS = 60;
 export const UNCHECKED_DAYS = 7;
 const NUMBERED_RE = /^((?:[a-z]+-)?)(\d{3,})-/;
-// `[[2e6]]`, `[[1e6/1e7]]`: double brackets around a number or a formula, which no note is named after.
-const NOT_A_NAME_RE = /^[0-9eE\s.,/+*^=<>()%-]+$/;
-const NOT_A_LINK = " (a number or a formula, not a link: put it in backticks)";
 
 function daysBefore(today, days) {
   const [year, month, day] = today.split("-").map(Number);
@@ -920,7 +917,7 @@ export function doctor(notes, paths, today, shown = DOCTOR_ITEMS) {
       }
       const name = target.toLowerCase().endsWith(".md") ? target.toLowerCase() : target.toLowerCase() + ".md";
       if (have.has(name) || have.has(joinPath(folder.toLowerCase(), name))) continue;
-      broken.push(`${note.path}: [[${target}]]${NOT_A_NAME_RE.test(target) ? NOT_A_LINK : ""}`);
+      broken.push(`${note.path}: [[${target}]]`);
     }
   }
 
@@ -980,8 +977,7 @@ export function doctor(notes, paths, today, shown = DOCTOR_ITEMS) {
   add("links", "Links", "warn", broken.length,
     `${many(broken.length, "link points", "links point")} at a note that is not there.`,
     "Every link between notes leads to a note.",
-    "Write the note the link names, or change the link to the note that was meant. One marked as a number " +
-      "is not a link: put it in backticks and it is left alone.", broken);
+    "Write the note, or change the link to the note that was meant.", broken);
 
   const decisionDay = daysBefore(today, STALE_DECISION_DAYS);
   const taskDay = daysBefore(today, STALE_TASK_DAYS);

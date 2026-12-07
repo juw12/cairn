@@ -143,7 +143,7 @@ WALK_BRAINS = {
         "sessions/CONTEXT.md": icm.shelf_contract("sessions"),
         "tasks/CONTEXT.md": icm.shelf_contract("tasks"),
         "tasks/_index.md": "---\ntype: index\n---\n# tasks: index\n",
-        "tasks/ship.md": test_icm.note("task", "Ship v1", "todo", "2026-12-01", "See [[tasks/CONTEXT]] and [[2e6]].\n"),
+        "tasks/ship.md": test_icm.note("task", "Ship v1", "todo", "2026-12-01", "See [[tasks/CONTEXT]].\n"),
         "sessions/2026-12-06-done.md": test_icm.MESSY["sessions/2026-12-06-checked.md"],
     },
 }

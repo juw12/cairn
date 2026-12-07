@@ -122,15 +122,6 @@ class DoctorTests(unittest.TestCase):
                          "1 decision has waited more than 30 days for a yes or no. 1 task has been on todo for more "
                          "than 60 days. Every assistant reads an open item as still wanted.")
 
-    def test_a_number_in_double_brackets_is_named_as_not_a_link(self):
-        files = {"notes/lab.md": note("note", "Lab", body="Ran n in [[1e6/1e7/1e8]] and [[2e6]]; see [[the plan]] and `[[3e6]]`.\n")}
-        links = next(c for c in core.doctor(notes_of(files), list(files), TODAY)["checks"] if c["id"] == "links")
-        self.assertEqual(links["items"], [
-            "notes/lab.md: [[1e6/1e7/1e8]] (a number or a formula, not a link: put it in backticks)",
-            "notes/lab.md: [[2e6]] (a number or a formula, not a link: put it in backticks)",
-            "notes/lab.md: [[the plan]]",
-        ])
-
     def test_a_folder_of_twenty_notes_is_asked_for_its_contract(self):
         files = {"AGENTS.md": "# Where\n"}
         files.update({f"Update Log/{number:02d}.md": note("note", f"Log {number}") for number in range(20)})
