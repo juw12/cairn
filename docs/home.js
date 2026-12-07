@@ -456,10 +456,61 @@ function devicesBlock(d) {
   };
 }
 
-/** The blocks of the Today page that are worked out here: { needs, now, dashboard, chart, recap, devices }. */
+// ------------------------------------------------------------ brain health (the walk test)
+
+// Reading every link of a big brain takes a moment, so the check runs when it is asked for and its
+// answer stays until the notes change.
+let health = null;
+
+/** Walk the brain as an assistant with no memory would (core.doctor) and keep the answer for the block. */
+export function checkHealth() {
+  health = { notes: state.notes, report: core.doctor(state.notes, state.files.map((f) => f.path), today()) };
+  return true;
+}
+
+function healthBlock() {
+  if (!state.notes.length) return null;
+  const again = (label) => `<button class="text-link" data-action="home-health">${label} ${icon("arrow", "sm")}</button>`;
+  if (!health) {
+    return {
+      html: moreLine(`Can an assistant that starts with no memory find its way here? The check looks at the entry file, the size of the brief, links, decision numbers and what has been left open. ${again("Check the brain")}`),
+      summary: "not checked yet",
+    };
+  }
+  const { report } = health;
+  const stale = health.notes !== state.notes;
+  const rows = report.checks
+    .filter((check) => check.state !== "pass")
+    .map((check) => {
+      const tone = check.state === "fail" ? "bad" : "warn";
+      const meta = [check.items[0] ? `First: ${check.items[0]}` : "", check.fix ? `Fix: ${check.fix}` : ""].filter(Boolean).join(" · ");
+      // Not a button: a finding is read, and its fix is done in the notes or with the command it names.
+      return `<li><div class="home-row plain" data-check="${esc(check.id)}">
+        <span class="hr-dot ${tone}" aria-hidden="true"></span>
+        <span class="hr-main"><span class="hr-title"><span class="hr-badge ${tone}">${esc(check.title)}</span> ${esc(check.detail)}</span>${meta ? `<span class="hr-meta">${esc(meta)}</span>` : ""}</span>
+      </div></li>`;
+    });
+  const tally = `${report.passed} of ${report.total} checks pass`;
+  return {
+    html: `${rows.length ? `<ul class="home-list">${rows.join("")}</ul>` : ""}${moreLine(
+      `${rows.length ? tally : `All ${report.total} checks pass`}${stale ? ". The notes changed since this check" : ""}. ${again("Check again")}`,
+    )}`,
+    summary: report.failed ? `${plural(report.failed, "thing")} in an assistant's way` : report.warned ? `${report.warned} to tidy` : "in order",
+  };
+}
+
+/** The blocks of the Today page that are worked out here: { needs, now, dashboard, chart, recap, devices, health }. */
 export function homeBlocks() {
   const d = homeData();
-  return { needs: needsBlock(d), now: nowBlock(d), dashboard: dashboardBlock(d), chart: chartBlock(d), recap: recapBlock(d), devices: devicesBlock(d) };
+  return {
+    needs: needsBlock(d),
+    now: nowBlock(d),
+    dashboard: dashboardBlock(d),
+    chart: chartBlock(d),
+    recap: recapBlock(d),
+    devices: devicesBlock(d),
+    health: healthBlock(),
+  };
 }
 
 // ------------------------------------------------------------ actions and wiring

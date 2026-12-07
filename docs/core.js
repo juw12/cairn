@@ -47,6 +47,13 @@ const CAPTURE_PREFIXES = {
 };
 
 export const SPECIAL_FILES = ["CONTEXT.md", "README.md", "CAIRN-LAYOUT.md", "CAIRN-PRIORITY.md", "CAIRN-LIMIT.md"];
+// What an AI app reads first, at the top of the brain: where things are. Not a note, and unlike the
+// special files it is synced with a vault like any other file.
+export const ENTRY_FILES = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
+// A file that says so in its header is about the brain, not a note in it: a folder's CONTEXT.md (its
+// contract) and a generated _index.md. They are read by assistants and left out of the lists of notes.
+export const CATALOG_TYPES = ["contract", "index"];
+export const isCatalog = (note) => ENTRY_FILES.includes(note.path) || CATALOG_TYPES.includes(note.meta.type);
 // Files a brain holds: Markdown notes and Obsidian canvases (JSON Canvas, jsoncanvas.org).
 export const isNotePath = (path) => /\.md$/i.test(path);
 export const isCanvasPath = (path) => /\.canvas$/i.test(path);
@@ -254,6 +261,8 @@ export function noteFromFile(path, text, mtime = 0) {
   const fileName = path.split("/").pop().slice(0, -3);
   // Obsidian-style daily notes (2026-11-05.md) anywhere in the brain
   if (folderType === "note" && DAY_RE.test(fileName)) folderType = "journal";
+  // sessions/CONTEXT.md is about the folder: never a session, a task or a decision
+  if (CATALOG_TYPES.includes(meta.type)) folderType = "note";
   const type = typeof meta.type === "string" && TYPES.includes(meta.type) ? meta.type : folderType;
   let title = typeof meta.title === "string" ? meta.title : "";
   if (!title) {
@@ -733,54 +742,296 @@ function compareNotes(a, b) {
   return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 }
 
-export function contextPack(notes, project, today) {
-  const bullet = (note) => {
+// The brief is what an assistant loads first, so it has a size: about 6,000 tokens, under the 8,000 a
+// single step should load. A list that fits is printed in full; a longer one shows its newest notes by
+// title and says how many more there are.
+export const CONTEXT_BUDGET = 24000;
+export const CONTEXT_SHOWN = 30;
+export const CONTEXT_TITLE = 160;
+
+// Cut at the end of a word when one ends close to the limit, so a title does not stop mid-word.
+function clipWords(text, limit) {
+  const chars = [...text];
+  if (chars.length <= limit) return text;
+  let cut = chars.slice(0, limit - 3).join("");
+  const space = [...cut].lastIndexOf(" ");
+  if (space >= limit - 40) cut = [...cut].slice(0, space).join("");
+  return cut.trimEnd() + "...";
+}
+
+const createdDay = (note) => (typeof note.meta.created === "string" ? note.meta.created.slice(0, 10) : "");
+const countText = (number) => number.toLocaleString("en-US");
+// `1 link points`, `27 links point`.
+const many = (number, one, plural) => `${countText(number)} ${number === 1 ? one : plural}`;
+// Characters as Python counts them (an emoji is one, not two).
+const charCount = (text) => Array.from(text).length;
+
+export function contextPack(notes, project, today, budget = CONTEXT_BUDGET) {
+  const bullet = (note, short) => {
+    const title = clipWords(note.title, CONTEXT_TITLE);
+    if (short) return `- **${title}** (${note.path})`;
     const text = summary(note.body);
     const tags = note.tags.length ? ` \`${note.tags.map((t) => "#" + t).join(" ")}\`` : "";
-    const line = `- **${note.title}**${tags} (${note.path})`;
+    const line = `- **${title}**${tags} (${note.path})`;
     return line + (text ? `: ${text}` : "");
   };
   const pick = (type, statuses) =>
     notes.filter((n) => n.type === type && statuses.includes(n.status)).sort(compareNotes);
+  const listed = (items, type, shown) => {
+    if (items.length <= shown) return items.map((n) => bullet(n, false));
+    const newest = [...items]
+      .sort((a, b) => (createdDay(a) > createdDay(b) ? -1 : createdDay(a) < createdDay(b) ? 1 : 0))
+      .slice(0, shown);
+    const rest = countText(items.length - newest.length);
+    const more = newest.length
+      ? `- and ${rest} more, older than these: \`cairn list --type ${type}\``
+      : `- ${rest} in all: \`cairn list --type ${type}\``;
+    return [...newest.map((n) => bullet(n, true)), more];
+  };
   const sections = [
-    ["Doing now", pick("task", ["doing"])],
-    ["Up next", pick("task", ["todo"])],
-    ["Decisions in force", pick("decision", ["accepted"])],
-    ["Open questions (proposed decisions)", pick("decision", ["proposed"])],
-    ["Ideas being explored", pick("idea", ["exploring", "ready"])],
+    ["Doing now", "task", pick("task", ["doing"])],
+    ["Up next", "task", pick("task", ["todo"])],
+    ["Decisions in force", "decision", pick("decision", ["accepted"])],
+    ["Open questions (proposed decisions)", "decision", pick("decision", ["proposed"])],
+    ["Ideas being explored", "idea", pick("idea", ["exploring", "ready"])],
   ];
   const count = (type) => notes.filter((n) => n.type === type).length;
-  const out = [
-    `# ${project}: project context`,
-    "",
-    `_Generated by Cairn on ${today} from the \`brain/\` folder. Regenerate instead of editing._`,
-    "",
-    `${count("task")} tasks · ${count("idea")} ideas · ${count("decision")} decisions · ` +
-      `${count("note")} notes · ${count("journal")} journal pages`,
-    "",
-  ];
-  for (const [heading, items] of sections) {
-    out.push(`## ${heading}`, "");
-    if (items.length) out.push(...items.map(bullet));
-    else out.push("_Nothing yet._");
-    out.push("");
-  }
   const lately = recentLog(notes, today);
-  if (lately.length) {
-    out.push("## Lately (from the journal)", "");
-    for (const item of lately) {
-      const shown = item.entries.slice(0, 4).map((e) => clip(plainLogText(e.text), 80));
-      const more = item.entries.length - shown.length;
-      out.push(`- **${item.day}**: ${shown.join("; ")}` + (more ? ` (+${more} more)` : ""));
+  const build = (shown) => {
+    const out = [
+      `# ${project}: project context`,
+      "",
+      `_Generated by Cairn on ${today} from the \`brain/\` folder. Regenerate instead of editing._`,
+      "",
+      `${count("task")} tasks · ${count("idea")} ideas · ${count("decision")} decisions · ` +
+        `${count("note")} notes · ${count("journal")} journal pages`,
+      "",
+    ];
+    for (const [heading, type, items] of sections) {
+      out.push(`## ${heading}`, "");
+      if (items.length) out.push(...listed(items, type, shown));
+      else out.push("_Nothing yet._");
+      out.push("");
     }
-    out.push("");
+    if (lately.length) {
+      out.push("## Lately (from the journal)", "");
+      for (const item of lately) {
+        const shownEntries = item.entries.slice(0, 4).map((e) => clip(plainLogText(e.text), 80));
+        const more = item.entries.length - shownEntries.length;
+        out.push(`- **${item.day}**: ${shownEntries.join("; ")}` + (more ? ` (+${more} more)` : ""));
+      }
+      out.push("");
+    }
+    out.push("## How to use this file", "");
+    out.push(
+      "Read this before working on the project. Details live in the linked files; " +
+        "decisions in force are binding unless a newer decision supersedes them.",
+    );
+    return out.join("\n") + "\n";
+  };
+  let shown = Math.max(...sections.map(([, , items]) => items.length));
+  let text = build(shown);
+  if (charCount(text) > budget) {
+    shown = CONTEXT_SHOWN;
+    text = build(shown);
   }
-  out.push("## How to use this file", "");
-  out.push(
-    "Read this before working on the project. Details live in the linked files; " +
-      "decisions in force are binding unless a newer decision supersedes them.",
+  while (charCount(text) > budget && shown) {
+    shown = Math.floor(shown / 2);
+    text = build(shown);
+  }
+  return text;
+}
+
+// ------------------------------------------------------------ doctor (the walk test)
+
+// Can an assistant that starts with no memory find its way from the files alone? `fail` stops it
+// (no entry file, a brief too big to load, a number that names two decisions); `warn` is decay.
+export const DOCTOR_TOKENS = 8000;
+export const DOCTOR_ITEMS = 5;
+export const STALE_DECISION_DAYS = 30;
+export const STALE_TASK_DAYS = 60;
+export const UNCHECKED_DAYS = 7;
+const NUMBERED_RE = /^((?:[a-z]+-)?)(\d{3,})-/;
+
+function daysBefore(today, days) {
+  const [year, month, day] = today.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day - days)).toISOString().slice(0, 10);
+}
+
+const archived = (path) => path.split("/").slice(0, -1).includes("_archive");
+
+/** The walk test of a brain. `paths` is every file Cairn reads in it, notes or not. Each finding lists
+ *  its first `shown` places and counts the rest; 0 lists them all. */
+export function doctor(notes, paths, today, shown = DOCTOR_ITEMS) {
+  const have = new Set(paths.map((path) => path.toLowerCase()));
+  const live = notes.filter((n) => !archived(n.path));
+  const checks = [];
+  const add = (id, title, state, count, bad, good, fix, items) =>
+    checks.push({
+      id,
+      title,
+      state: count ? state : "pass",
+      count,
+      detail: count ? bad : good,
+      fix: count ? fix : "",
+      items: count ? (shown ? items.slice(0, shown) : items) : [],
+      more: count && shown ? Math.max(0, items.length - shown) : 0,
+    });
+
+  add("entry", "Entry file", "fail", have.has("agents.md") ? 0 : 1,
+    "There is no AGENTS.md at the top of the brain, so an assistant that starts with no memory has no " +
+      "file that says where things are.",
+    "AGENTS.md says where things are.",
+    "cairn doctor --fix writes it.", []);
+
+  const tokens = Math.ceil(charCount(contextPack(notes, "brain", today)) / 4);
+  add("brief", "Brief", "fail", tokens > DOCTOR_TOKENS ? 1 : 0,
+    `The brief is about ${countText(tokens)} tokens; one step should load no more than ${countText(DOCTOR_TOKENS)}.`,
+    `The brief is about ${countText(tokens)} tokens, under the ${countText(DOCTOR_TOKENS)} one step should load.`,
+    "Decide the open decisions and finish or delete old tasks: the brief lists them.", []);
+
+  const index = linkIndex(notes);
+  const broken = [];
+  const linked = new Map();
+  for (const note of live) {
+    const folder = folderOf(note.path);
+    for (const link of linkTargets(note.body)) {
+      const target = link.target;
+      if (isAttachment(target)) continue;
+      const found = resolveTarget(index, target, note.path);
+      if (found) {
+        linked.set(found, (linked.get(found) || 0) + 1);
+        continue;
+      }
+      const name = target.toLowerCase().endsWith(".md") ? target.toLowerCase() : target.toLowerCase() + ".md";
+      if (have.has(name) || have.has(joinPath(folder.toLowerCase(), name))) continue;
+      broken.push(`${note.path}: [[${target}]]`);
+    }
+  }
+
+  const numbered = new Map();
+  const highest = new Map();
+  for (const note of live) {
+    const match = note.type === "decision" ? NUMBERED_RE.exec(note.slug) : null;
+    if (!match) continue;
+    const shelf = `${folderOf(note.path)}/${match[1]}`;
+    numbered.set(shelf + match[2], [...(numbered.get(shelf + match[2]) || []), note]);
+    highest.set(shelf, Math.max(highest.get(shelf) || 0, Number(match[2])));
+  }
+  const clashes = [...numbered.keys()].filter((key) => numbered.get(key).length > 1).sort(byText);
+  const renames = [];
+  for (const key of clashes) {
+    const found = [...numbered.get(key)].sort((a, b) => byText(createdDay(a), createdDay(b)) || byText(a.slug, b.slug));
+    const match = NUMBERED_RE.exec(found[0].slug);
+    const shelf = `${folderOf(found[0].path)}/${match[1]}`;
+    for (const newer of found.slice(1)) {
+      highest.set(shelf, highest.get(shelf) + 1);
+      const free = match[1] + String(highest.get(shelf)).padStart(match[2].length, "0");
+      renames.push(
+        `${key}: keep ${found[0].slug}; rename ${newer.slug} to start with ${free} ` +
+          `(${many(linked.get(newer.path) || 0, "link leads", "links lead")} to it)`,
+      );
+    }
+  }
+  add("numbers", "Decision numbers", "fail", clashes.length,
+    `${many(clashes.length, "decision number is", "decision numbers are")} used by more than one file, so a number names two decisions.`,
+    "Every decision number names one decision.",
+    "Rename the newer file to the free number shown, and change the links that lead to it.",
+    renames);
+
+  const folders = Object.values(FOLDERS).filter(
+    (folder) => notes.some((n) => n.path.startsWith(folder + "/")) && !have.has(`${folder}/context.md`),
   );
-  return out.join("\n") + "\n";
+  add("contracts", "Folder contracts", "warn", folders.length,
+    many(folders.length, "folder has no CONTEXT.md that says what goes in it",
+      "folders have no CONTEXT.md that says what goes in them") +
+      ", how a note there is made and how it is checked.",
+    "Every folder of notes says what goes in it.",
+    "cairn doctor --fix writes them.", folders.map((folder) => folder + "/"));
+
+  add("links", "Links", "warn", broken.length,
+    `${many(broken.length, "link points", "links point")} at a note that is not there.`,
+    "Every link between notes leads to a note.",
+    "Write the note, or change the link to the note that was meant.", broken);
+
+  const decisionDay = daysBefore(today, STALE_DECISION_DAYS);
+  const taskDay = daysBefore(today, STALE_TASK_DAYS);
+  const waited = (n, day) => createdDay(n) !== "" && createdDay(n) <= day;
+  const oldDecisions = live.filter((n) => n.type === "decision" && n.status === "proposed" && waited(n, decisionDay));
+  const oldTasks = live.filter((n) => n.type === "task" && n.status === "todo" && waited(n, taskDay));
+  const oldest = [...oldDecisions, ...oldTasks].sort(
+    (a, b) => byText(createdDay(a), createdDay(b)) || byText(a.path, b.path),
+  );
+  add("stale", "Old open items", "warn", oldest.length,
+    [
+      oldDecisions.length
+        ? `${many(oldDecisions.length, "decision has", "decisions have")} waited more than ${STALE_DECISION_DAYS} days for a yes or no.`
+        : "",
+      oldTasks.length
+        ? `${many(oldTasks.length, "task has", "tasks have")} been on todo for more than ${STALE_TASK_DAYS} days.`
+        : "",
+      "Every assistant reads an open item as still wanted.",
+    ].filter(Boolean).join(" "),
+    "No decision or task has been left open for long.",
+    "Accept or supersede each decision; start, finish or delete each task.",
+    oldest.map((n) => `${createdDay(n)}: ${clip(n.title, 90)} (${n.path})`));
+
+  const noHeader = (n) => Object.keys(n.meta).length === 0;
+  const bare = live.filter((n) => noHeader(n) && n.type !== "journal" && n.body.trim());
+  const byFolder = new Map();
+  for (const note of bare) {
+    const top = note.path.includes("/") ? note.path.split("/")[0] + "/" : "(top of the brain)";
+    byFolder.set(top, (byFolder.get(top) || 0) + 1);
+  }
+  add("headers", "Headers", "warn", bare.length,
+    `${many(bare.length, "note has", "notes have")} no header (title, type, tags) and cannot be listed by kind or status.`,
+    "Every note has a header.",
+    "Put a header at the top of each: three lines between --- marks (title, type, tags). A folder of old " +
+      "logs can move into a folder named _archive, which doctor skips.",
+    [...byFolder.entries()]
+      .sort((a, b) => b[1] - a[1] || byText(a[0], b[0]))
+      .map(([top, count]) => `${top} ${countText(count)}`));
+
+  const empty = live.filter((n) => noHeader(n) && !n.body.trim()).map((n) => n.path).sort(byText);
+  add("empty", "Empty notes", "warn", empty.length,
+    `${many(empty.length, "note is an empty file", "notes are empty files")}.`,
+    "No note is an empty file.",
+    "Delete them, or write what they were for.", empty);
+
+  const titled = new Map();
+  for (const note of live) {
+    if (!["idea", "task", "decision", "note"].includes(note.type) || noHeader(note) || note.path.startsWith("handoffs/")) continue;
+    const key = `${note.type}: ${slugify(note.title)}`;
+    titled.set(key, [...(titled.get(key) || []), note.path]);
+  }
+  const doubles = [...titled.keys()].filter((key) => titled.get(key).length > 1).sort(byText);
+  add("doubles", "One home per fact", "warn", doubles.length,
+    `${many(doubles.length, "title is", "titles are")} used by more than one note of the same kind, so a fact has two homes.`,
+    "No two notes of a kind share a title.",
+    "Merge them into one note and link to it from where the other was.",
+    doubles.map((key) => `${key}: ${[...titled.get(key)].sort(byText).join(", ")}`));
+
+  const since = daysBefore(today, UNCHECKED_DAYS);
+  const unchecked = live
+    .filter(
+      (n) =>
+        n.type === "session" &&
+        n.status === "shipped" &&
+        typeof n.meta.ended === "string" &&
+        n.meta.ended.slice(0, 10) >= since &&
+        !sessionLog(n.body).some((entry) => entry.kind === "pass"),
+    )
+    .sort((a, b) => byText(b.meta.ended, a.meta.ended) || byText(b.path, a.path));
+  add("unchecked", "Checks", "warn", unchecked.length,
+    `${many(unchecked.length, "session", "sessions")} of the last ${UNCHECKED_DAYS} days ended as shipped ` +
+      "with no check in the log: nothing says what was run to know the work is right.",
+    `Every session shipped in the last ${UNCHECKED_DAYS} days names its check.`,
+    'End a session with what was run and what it said: cairn vibe end --result shipped --check "pass: 71 tests".',
+    unchecked.map((n) => `${clip(n.title, 90)} (${n.path})`));
+
+  const states = checks.map((check) => check.state);
+  const tally = (state) => states.filter((s) => s === state).length;
+  return { checks, total: checks.length, passed: tally("pass"), warned: tally("warn"), failed: tally("fail") };
 }
 
 // ------------------------------------------------------------ vibe sessions and feedback

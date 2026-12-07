@@ -16,6 +16,7 @@ Check your tool list first. A server started with `--read-only` has only the rea
 | Tool | Arguments | Use it to |
 |---|---|---|
 | `context` | none | Get the one-page brief: goals, open tasks, accepted decisions, active ideas, latest journal lines. Call it first in a new piece of work. |
+| `doctor` | none | Is the brain in order? Names what is in an assistant's way (no entry file, a brief too big, a number that names two decisions) and what to tidy (links that lead nowhere, old open items, notes without a header, shipped sessions with no check), each with its fix. Call it when a note cannot be found or two notes disagree. |
 | `search` | `query` (required), `type`, `limit` | Find notes. Every word must match; titles and tags rank first. Search before answering any "why did we..." question. |
 | `read_note` | `path` (required) | Read one note in full, with the notes that link to it. `path` may be a path (`tasks/ship-v1.md`), a slug (`ship-v1`) or a title. |
 | `list_notes` | `type`, `status`, `tag`, `limit` | List notes by type, status or tag, for example every task that is `doing`. |

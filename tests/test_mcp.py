@@ -101,7 +101,7 @@ class McpServerTests(unittest.TestCase):
             set(tools),
             {"search", "read_note", "list_notes", "context", "recent", "code_todos", "capture", "update_note", "log",
          "precedent_brief", "queue_next", "queue_add", "precedent_log", "handoffs", "handoff_send", "handoff_answer",
-             "priority"},
+             "priority", "doctor"},
         )
         for tool in tools.values():
             self.assertEqual(tool["inputSchema"]["type"], "object")

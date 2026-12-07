@@ -344,17 +344,22 @@ def step(brain: Brain, folder, text: str, kind: str = "note", progress: int | No
 
 
 def finish(brain: Brain, folder, result: str = "shipped", summary: str = "", agent: str = "",
-           now: dt.datetime | None = None) -> dict:
-    """The chat says how its work ended. The note stays; the next task of the chat opens a new one."""
+           now: dt.datetime | None = None, check: str = "") -> dict:
+    """The chat says how its work ended. The note stays; the next task of the chat opens a new one.
+    `check` is what was run to know the work is right; it is logged as a pass or a fail before the end."""
     if result not in RESULTS:
         raise ChatError(f"Result must be one of {', '.join(RESULTS)}")
     now = now or _now()
     answer = checkin(brain, folder, agent, now=now, wake=True)
     note = _read(brain, answer["path"])
+    if vibe.check_line(check):
+        note = _write(brain, note, {}, vibe.check_line(check), now=now)
     summary = _one_line(summary, STEP_CHARS)
     line = "end: " + result + (f": {summary}" if summary else "")
     note = _write(brain, note, {"status": result, "ended": _stamp(now)}, line, now=now)
-    return _answer(note, "ended")
+    answer = _answer(note, "ended")
+    answer["checked"] = any(entry["kind"] == "pass" for entry in core.session_log(note["body"]))
+    return answer
 
 
 def notices(brain: Brain, path: str) -> str:

@@ -79,7 +79,7 @@ the session is. Your part is three commands:
 
     recall.py rules --task "what the user asked, in one line"
     remember.py step "what was just done, with the numbers" [--progress 40]
-    remember.py finish shipped|partial|dropped|done "what came out"
+    remember.py finish shipped|partial|dropped|done "what came out" [--check "pass: what was run"]
 
 - `--task` at the start, and again when the user asks for something new in the same chat. Without it the
   session has no name and the user cannot tell the chats apart.
@@ -88,6 +88,9 @@ the session is. Your part is three commands:
 - `finish` is the last thing before the final answer, also when the work is partial or blocked. `done` is
   for an answer with nothing built. A chat that never says how it ended is closed after hours of silence
   as "outcome not reported".
+- `shipped` names its check: `--check "pass: 71 tests, the page opened"` says what was run to know the work
+  is right, `--check "fail: 2 tests"` what did not hold. Shipped work with no check is counted by
+  `recall.py doctor`. Never write a check that was not run.
 - Run the skill's commands from the chat's own folder, without a `cd` first: the folder is how Cairn knows
   which chat is calling. No file of the AI app is read for it.
 - A step is read on every device: no password, key or token in it.

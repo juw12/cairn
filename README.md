@@ -206,6 +206,7 @@ cairn vibe log --progress 40 "wiring the toggle"     # how far along it is: driv
 cairn vibe skill /refine "6.5 -> 8.7"              # skill runs: /refine, /council, /ambitious-founder, /precedent...
 cairn vibe check -- python -m pytest               # runs your tests, logs pass/fail with the summary line
 cairn vibe end --result shipped "toggle works"     # records commits and +/- lines since the start
+cairn vibe end --result shipped --check "pass: 71 tests" "toggle works"   # and what was run to know it is right
 cairn feedback "toggle is hard to find on mobile" --rating 3 --from @alice
 cairn vibe status                                  # the same stats in the terminal
 ```
@@ -739,6 +740,47 @@ notes out in space with perspective, depth and lit spheres; drag to turn it a fu
 or Shift-drag to pan, scroll or pinch to zoom, R for auto-rotate. Selection, local maps, paths, filters
 and suggested links work the same in both, and Cairn remembers which one you like.
 
+### Keep the brain in order for an assistant that starts with no memory
+
+An AI assistant begins every chat knowing nothing. Whether it finds its way in your brain depends on the
+files, and `cairn doctor` checks that the way a new assistant would walk it:
+
+```bash
+cairn doctor            # eleven checks; exit 1 when something is in an assistant's way
+cairn doctor --all      # every place of a finding, not the first five (--json gives them all too)
+cairn doctor --fix      # first write what Cairn can write: AGENTS.md and a CONTEXT.md per folder of notes
+```
+
+| Check | What it looks for |
+|---|---|
+| Entry file | `AGENTS.md` at the top says where things are (the file most AI apps read first; `--pointers` adds a one-line `CLAUDE.md` and `GEMINI.md`) |
+| Brief | `CONTEXT.md` is under 8,000 tokens. A list that is too long shows its newest notes by title and counts the rest |
+| Decision numbers | no number names two decisions. Where one does, it says which file keeps the number, the free number for the other and how many links lead to it |
+| Folder contracts | each folder of notes has a `CONTEXT.md`: what goes in it, how a note there is made, how it is checked |
+| Links | every `[[link]]` leads to a note |
+| Old open items | no decision on proposed for more than 30 days, no task on todo for more than 60 |
+| Headers, empty notes, one home per fact | notes without a header, empty files, two notes of a kind with one title |
+| Checks | a session that ended as shipped names what was run: `cairn vibe end --result shipped --check "pass: 71 tests"` |
+| Contracts | every contract names its inputs, process, outputs and one check, and its inputs are there |
+
+Every finding says how to fix it and names the first five places it was found; `--all` names every one.
+The Today page has the same check as a **Brain health** block (it runs when you ask), and assistants can ask
+through MCP (`doctor`) or the memory skill (`recall.py doctor`). A folder named `_archive` is skipped.
+
+Repeating work gets a workspace an assistant can walk without being told: `cairn scaffold pipeline "Podcast"
+--stages "research,script,production"` makes numbered steps, each with a contract and an `output/` folder,
+and `cairn doctor` says where a run stands from the files (empty, made, passed, stopped at a failed
+`check.md`). `cairn scaffold library` makes a shelf of records copied from one template, `cairn scaffold map`
+the cards that say what a repo holds and what a change moves.
+
+The method is ICM (Interpretable Context Methodology, Van Clief & McDermott,
+[arXiv:2603.16021](https://arxiv.org/abs/2603.16021)): folder structure as the assistant's instructions.
+`AGENTS.md` and the folder contracts hold no counts and no dates, so two computers that share a brain write
+the same text and never two versions. The two files that do change with the notes, the brief (`CONTEXT.md`)
+and a folder's `_index.md`, are written only when you ask (`cairn context`, `cairn index`). What it does not
+do: it does not move, rename or delete a note, and it does not fill in a scaffolded contract; the steps of
+your work are yours to write.
+
 ### Command line
 
 ```bash
@@ -751,6 +793,9 @@ cairn log                               # show today's log (--day yesterday, --d
 cairn list --type task --status doing
 cairn todos                              # TODO/FIXME/HACK comments in the code
 cairn context                            # write brain/CONTEXT.md
+cairn doctor                             # is the brain in order for an assistant that starts with no memory? (--fix, --strict, --json)
+cairn index sessions                     # write sessions/_index.md: how many notes, by status and month, the newest by name
+cairn scaffold pipeline "Podcast" --stages "research,script,production"   # numbered steps, each with its contract and check (also: library, map)
 cairn mcp                                # MCP server for Claude, Cursor, Copilot, OpenCode (--print-config, --read-only)
 cairn connect                            # make this brain the memory of the AI apps on this computer (--status, --remove, --off)
 cairn cloud                              # a second copy of the brain and your repos in a cloud drive, locked first (setup, sync, auto, key)

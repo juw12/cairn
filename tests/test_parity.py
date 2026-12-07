@@ -6,10 +6,11 @@ import sys
 import unittest
 from pathlib import Path
 
-from cairn import core
+from cairn import core, icm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from webserver import launch_browser, start_static_server  # noqa: E402
+import test_icm  # noqa: E402
 
 try:
     from playwright.sync_api import sync_playwright
@@ -131,6 +132,35 @@ def python_handoffs():
     }
 
 
+# The brains test_icm.py walks: one with every kind of finding, one too big to print in full, and a
+# tidy one with its entry file and contracts (a contract in sessions/ must not become a session).
+WALK_DAY = test_icm.TODAY
+WALK_BRAINS = {
+    "messy": test_icm.MESSY,
+    "big": test_icm.big_brain(),
+    "tidy": {
+        "AGENTS.md": "# Where things are\n",
+        "sessions/CONTEXT.md": icm.shelf_contract("sessions"),
+        "tasks/CONTEXT.md": icm.shelf_contract("tasks"),
+        "tasks/_index.md": "---\ntype: index\n---\n# tasks: index\n",
+        "tasks/ship.md": test_icm.note("task", "Ship v1", "todo", "2026-12-01", "See [[tasks/CONTEXT]].\n"),
+        "sessions/2026-12-06-done.md": test_icm.MESSY["sessions/2026-12-06-checked.md"],
+    },
+}
+
+
+def walk_results(files, today):
+    """The walk test and the brief of one brain, as both sides must give them."""
+    every = [core.note_from_file(p, t, 0) for p, t in files.items()]
+    notes = [n for n in every if not core.is_catalog(n)]
+    return {
+        "doctor": core.doctor(notes, list(files), today),
+        "context": core.context_pack(notes, "walk", today),
+        "tight": core.context_pack(notes, "walk", today, 700),
+        "types": [n["type"] for n in every],
+    }
+
+
 def python_results(demo_files, vault_files):
     notes = [core.note_from_file(p, t, 0) for p, t in demo_files.items()]
     vault = [core.note_from_file(p, t, 0) for p, t in vault_files.items()]
@@ -153,6 +183,7 @@ def python_results(demo_files, vault_files):
         "graph": core.build_graph(notes),
         "backlinks": core.backlinks(notes, "notes/user-interviews.md"),
         "context": core.context_pack(notes, "trailmix", "2026-11-05"),
+        "walk": {name: walk_results(files, WALK_DAY) for name, files in WALK_BRAINS.items()},
         "links": core.extract_links(LINKS),
         "vault": (lambda vn: {
             "types": [n["type"] for n in vn],
@@ -203,6 +234,16 @@ async ([inputs, demoFiles, vaultFiles]) => {
     graph: core.buildGraph(notes),
     backlinks: core.backlinks(notes, 'notes/user-interviews.md'),
     context: core.contextPack(notes, 'trailmix', '2026-11-05'),
+    walk: Object.fromEntries(Object.entries(inputs.walk).map(([name, files]) => {
+      const every = Object.entries(files).map(([p, t]) => core.noteFromFile(p, t, 0));
+      const walked = every.filter((n) => !core.isCatalog(n));
+      return [name, {
+        doctor: core.doctor(walked, Object.keys(files), inputs.walkDay),
+        context: core.contextPack(walked, 'walk', inputs.walkDay),
+        tight: core.contextPack(walked, 'walk', inputs.walkDay, 700),
+        types: every.map((n) => n.type),
+      }];
+    })),
     links: core.extractLinks(inputs.links),
     vault: ((vn) => ({
       types: vn.map((n) => n.type),
@@ -271,6 +312,8 @@ class ParityTests(unittest.TestCase):
                     "handoffScript": HANDOFF_SCRIPT,
                     "handoffByHand": HANDOFF_BY_HAND,
                     "handoffDevices": HANDOFF_DEVICES,
+                    "walk": WALK_BRAINS,
+                    "walkDay": WALK_DAY,
                 }
                 actual = page.evaluate(JS_HARNESS, [inputs, demo, vault])
                 browser.close()

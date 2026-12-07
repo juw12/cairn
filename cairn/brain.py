@@ -62,7 +62,9 @@ like everything else.
 | `decisions/` | Lightweight decision records (context, options, decision, consequences) |
 | `notes/` | Reference material, research, architecture |
 | `journal/` | One page per day |
-| `CONTEXT.md` | A generated brief for teammates and AI assistants |
+| `CONTEXT.md` | A generated brief for teammates and AI assistants (`cairn context`) |
+| `AGENTS.md` | Where things are, for an AI assistant that starts with no memory |
+| `<folder>/CONTEXT.md` | What goes in that folder, how a note there is made and how it is checked |
 
 Every file starts with a small header (`title`, `type`, `status`, `tags`). Link notes
 with `[[file-name]]`. You can edit these files in any editor; [Cairn](https://github.com/juw12/cairn)
@@ -224,11 +226,12 @@ class Brain:
         return sorted(out, key=lambda item: item["path"])
 
     def notes(self) -> list[dict]:
-        return [
+        notes = (
             core.note_from_file(f["path"], f["text"], f["mtime"])
             for f in self.files()
             if f["path"].endswith(".md") and f["path"] not in core.SPECIAL_FILES
-        ]
+        )
+        return [note for note in notes if not core.is_catalog(note)]
 
     def read(self, relative: str) -> dict:
         path = self.resolve(relative)

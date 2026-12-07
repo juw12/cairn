@@ -2233,7 +2233,7 @@ class EndToEndTests(unittest.TestCase):
         panels = lambda name: page.eval_on_selector_all(f'.vibe-board[data-page="{name}"] .vibe-panel', "els => els.map((e) => e.dataset.panel)")
         folded = lambda name: page.eval_on_selector_all(f'.vibe-board[data-page="{name}"] .vibe-panel.folded', "els => els.map((e) => e.dataset.panel)")
         pages = {
-            "home": ["needs", "dashboard", "chart", "recap", "log", "focus"],
+            "home": ["needs", "dashboard", "chart", "recap", "log", "focus", "health"],
             "board": ["dashboard", "recap", "cards"],
             "ideas": ["dashboard", "recap", "cards"],
             "decisions": ["dashboard", "recap", "log"],
@@ -2432,7 +2432,19 @@ class EndToEndTests(unittest.TestCase):
         page.evaluate(HOME_SEED)
         page.wait_for_selector(f'{home} [data-panel="now"]')
         panels = page.eval_on_selector_all(f"{home} .vibe-panel", "els => els.map((e) => e.dataset.panel)")
-        self.assertEqual(panels, ["needs", "handoffs", "now", "dashboard", "chart", "recap", "devices", "log", "focus"])
+        self.assertEqual(panels, ["needs", "handoffs", "now", "dashboard", "chart", "recap", "devices", "log", "focus", "health"])
+        # Brain health waits to be asked, then names what is in an assistant's way and how to fix it.
+        health = f'{home} [data-panel="health"]'
+        self.assertEqual(page.locator(f"{health} [data-check]").count(), 0)
+        page.click(f'{health} [data-action="home-health"]')
+        page.wait_for_selector(f'{health} [data-check="entry"]')
+        entry = page.inner_text(f'{health} [data-check="entry"]')
+        self.assertIn("There is no AGENTS.md at the top of the brain", entry)
+        self.assertIn("Fix: cairn doctor --fix writes it.", entry)
+        self.assertRegex(page.inner_text(health), r"\d+ of 10 checks pass")
+        cut = page.eval_on_selector_all(f"{health} [data-check] .hr-title, {health} [data-check] .hr-meta",
+                                        "els => els.filter((e) => e.scrollHeight > e.clientHeight + 1).length")
+        self.assertEqual(cut, 0)  # a finding and its fix are read in full, never cut after two lines
         lede = page.inner_text(".today .lede")
         self.assertIn("2 sessions working on 2 computers", lede)
         self.assertIn("5 things waiting for you", lede)

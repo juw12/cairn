@@ -8,6 +8,7 @@ other computers' notes where the brain syncs by itself; `--offline` skips that.)
     recall.py read "path, slug or title"
     recall.py recent [--days 7]
     recall.py brief                              one page: open tasks, decisions, ideas, latest log
+    recall.py doctor                             is the brain in order: what is in an assistant's way, and the fix
     recall.py handoffs [--all] [--offline]       what the user's other computers left for this one
     recall.py handoffs "a few words"             one of those conversations in full
 
@@ -47,7 +48,7 @@ def on_cairn(entry: dict | None) -> str:
     if entry.get("unnamed"):
         lines.append('  It has no name yet. Say what it is doing:  remember.py begin "the request in one line"')
     lines.append('  At each real step:   remember.py step "what was just done" [--progress 40]')
-    lines.append('  Before the last answer:  remember.py finish shipped|partial|dropped|done "what came out"')
+    lines.append('  Before the last answer:  remember.py finish shipped|partial|dropped|done "what came out" [--check "pass: what was run"]')
     lines.append("  Run the skill's commands from the chat's own folder (no cd first): the folder says which chat it is.")
     return "\n".join(lines) + "\n\n"
 
@@ -92,6 +93,8 @@ def from_this_computer(options) -> str:
         return common.call(brain, "read_note", {"path": options.note})
     if options.command == "recent":
         return common.call(brain, "recent", {"days": options.days})
+    if options.command == "doctor":
+        return common.call(brain, "doctor", {})
     if options.command == "handoffs":
         # What another computer left a minute ago should be here before it is read, also when Cairn is closed.
         # Only where the brain is set up to sync by itself (git config cairn.sync); nothing else is touched.
@@ -119,6 +122,8 @@ def from_github(options) -> str:
             return brain.recent(options.days)
         if options.command == "handoffs":
             return NEEDS_THE_FOLDER
+        if options.command == "doctor":
+            return "The check of the brain reads its folder, and the folder is not on this computer."
         return brain.brief()
     except cloud.CloudError as error:
         raise SystemExit(str(error))
@@ -140,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     recent = commands.add_parser("recent")
     recent.add_argument("--days", type=int, default=7)
     commands.add_parser("brief")
+    commands.add_parser("doctor")
     handoffs = commands.add_parser("handoffs")
     handoffs.add_argument("thread", nargs="?", default="")
     handoffs.add_argument("--all", action="store_true")

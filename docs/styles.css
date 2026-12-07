@@ -2730,6 +2730,11 @@ details.rc-section > summary .muted { margin-left: 4px; }
 .home-list > li:last-child { border-bottom: 0; }
 .home-row, .home-device { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 0; border: 0; background: none; text-align: left; font-size: 13.5px; line-height: 20px; color: var(--ink); }
 .home-row:hover .hr-title { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.home-row.plain:hover .hr-title { text-decoration: none; }
+/* A finding of the brain check is read in full: its words and its fix are never cut. */
+.home-row.plain .hr-main { display: block; }
+.home-row.plain .hr-title, .home-row.plain .hr-meta { display: block; overflow: visible; max-width: none; text-align: left; }
+.home-row.plain .hr-meta { margin-top: 2px; line-height: 18px; }
 .hr-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--line-strong); }
 .hr-dot.live { background: var(--journal); }
 .hr-dot.bad { background: var(--danger); }

@@ -9,7 +9,7 @@
 
     remember.py begin "what the user asked, in one line"       this chat's session on Cairn's Vibe page
     remember.py step "what was just done" [--progress 40] [--kind note|prompt|pass|fail|commit]
-    remember.py finish shipped|partial|dropped|done "what came out"
+    remember.py finish shipped|partial|dropped|done "what came out" [--check "pass: what was run"]
 
 It never overwrites a note, and it refuses text that looks like a password, key or token.
 When this computer has its own folder in the brain, what this script saves goes there.
@@ -191,8 +191,12 @@ def report(options) -> int:
             entry = chatlog.step(brain, here, text, kind=options.kind, progress=options.progress, agent=app)
             print(f"Logged in {entry['path']}")
         else:
-            entry = chatlog.finish(brain, here, options.result, text, agent=app)
+            refuse_secrets(options.check or "")
+            entry = chatlog.finish(brain, here, options.result, text, agent=app, check=options.check or "")
             print(f"Ended as {options.result}: {entry['path']}")
+            if options.result == "shipped" and not entry.get("checked"):
+                print('No check is in this session\'s log. Shipped work names what was run to know it is right: '
+                      'remember.py finish shipped "..." --check "pass: 71 tests"')
             return 0
     except chatlog.ChatError as error:
         raise SystemExit(str(error))
@@ -215,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     finish = commands.add_parser("finish")
     finish.add_argument("result", choices=["shipped", "partial", "dropped", "done"])
     finish.add_argument("text", nargs="*")
+    finish.add_argument("--check", default="", metavar="TEXT")
     note = commands.add_parser("note")
     note.add_argument("title")
     note.add_argument("--body", required=True)
