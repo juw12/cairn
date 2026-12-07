@@ -754,7 +754,7 @@ cairn doctor --fix      # first write what Cairn can write: AGENTS.md and a CONT
 | Check | What it looks for |
 |---|---|
 | Entry file | `AGENTS.md` at the top says where things are (the file most AI apps read first; `--pointers` adds a one-line `CLAUDE.md` and `GEMINI.md`) |
-| Brief | `CONTEXT.md` is under 8,000 tokens. A list that is too long shows its newest notes by title and counts the rest |
+| Brief | `CONTEXT.md` is under 8,000 tokens. A list that is too long shows its newest notes by title and counts the rest; the decisions in force are the last list to be shortened |
 | Decision numbers | no number names two decisions. Where one does, it says which file keeps the number, the free number for the other and how many links lead to it |
 | Folder contracts | each folder of notes has a `CONTEXT.md`: what goes in it, how a note there is made, how it is checked |
 | Links | every `[[link]]` leads to a note |

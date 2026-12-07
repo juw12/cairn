@@ -793,17 +793,19 @@ def context_pack(notes: list[dict], project: str, today: str, budget: int = CONT
             else f"- {rest} in all: `cairn list --type {note_type}`"
         return [bullet(n, True) for n in newest] + [more]
 
+    # The last field: is this list the rules? Decisions in force bind everyone who works here, so when the
+    # brief has to shrink they are the last to go: every other list is shortened first.
     sections = [
-        ("Doing now", "task", pick("task", ("doing",))),
-        ("Up next", "task", pick("task", ("todo",))),
-        ("Decisions in force", "decision", pick("decision", ("accepted",))),
-        ("Open questions (proposed decisions)", "decision", pick("decision", ("proposed",))),
-        ("Ideas being explored", "idea", pick("idea", ("exploring", "ready"))),
+        ("Doing now", "task", pick("task", ("doing",)), False),
+        ("Up next", "task", pick("task", ("todo",)), False),
+        ("Decisions in force", "decision", pick("decision", ("accepted",)), True),
+        ("Open questions (proposed decisions)", "decision", pick("decision", ("proposed",)), False),
+        ("Ideas being explored", "idea", pick("idea", ("exploring", "ready")), False),
     ]
     counts = {t: sum(1 for n in notes if n["type"] == t) for t in TYPES}
     lately = recent_log(notes, today)
 
-    def build(shown: int) -> str:
+    def build(shown: int, rules: int) -> str:
         out = [
             f"# {project}: project context",
             "",
@@ -813,11 +815,11 @@ def context_pack(notes: list[dict], project: str, today: str, budget: int = CONT
             f"{counts['note']} notes · {counts['journal']} journal pages",
             "",
         ]
-        for heading, note_type, items in sections:
+        for heading, note_type, items, binding in sections:
             out.append(f"## {heading}")
             out.append("")
             if items:
-                out.extend(listed(items, note_type, shown))
+                out.extend(listed(items, note_type, rules if binding else shown))
             else:
                 out.append("_Nothing yet._")
             out.append("")
@@ -835,14 +837,21 @@ def context_pack(notes: list[dict], project: str, today: str, budget: int = CONT
                    "decisions in force are binding unless a newer decision supersedes them.")
         return "\n".join(out) + "\n"
 
-    shown = max(len(items) for _, _, items in sections)
-    text = build(shown)
+    everything = max(len(items) for _, _, items, _ in sections)
+    shown = rules = everything
+    text = build(shown, rules)
     if len(text) > budget:
         shown = CONTEXT_SHOWN
-        text = build(shown)
+        text = build(shown, rules)
     while len(text) > budget and shown:
         shown //= 2
-        text = build(shown)
+        text = build(shown, rules)
+    if len(text) > budget:
+        rules = CONTEXT_SHOWN
+        text = build(shown, rules)
+    while len(text) > budget and rules:
+        rules //= 2
+        text = build(shown, rules)
     return text
 
 
@@ -985,8 +994,8 @@ def doctor(notes: list[dict], paths: list[str], today: str, shown: int = DOCTOR_
         f"{_many(len(bare), 'note has', 'notes have')} no header (title, type, tags) and cannot be listed by "
         "kind or status.",
         "Every note has a header.",
-        "Put a header at the top of each: three lines between --- marks (title, type, tags). A folder of old "
-        "logs can move into a folder named _archive, which doctor skips.",
+        "Start each with a header of five lines: ---, title: The title, type: note, tags: [one, two], ---. "
+        "A folder of old logs can move into a folder named _archive, which doctor skips.",
         [f"{top} {_count_text(count)}" for top, count in sorted(by_folder.items(), key=lambda kv: (-kv[1], kv[0]))])
 
     empty = sorted(n["path"] for n in live if not n["meta"] and not n["body"].strip())
@@ -1052,6 +1061,7 @@ def doctor_text(report: dict) -> str:
     lines.append("")
     lines.append(f"{report['passed']} of {report['total']} checks pass, {report['warned']} to tidy, "
                  f"{report['failed']} in the way of an assistant.")
+    lines.append("Doctor only reads: it never moves, renames or deletes a note.")
     return "\n".join(lines) + "\n"
 
 
