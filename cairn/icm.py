@@ -408,12 +408,12 @@ def _stage_state(folder: Path) -> str:
     return "made, waits for its check" if made else "empty"
 
 
-def walk(brain: Brain, shown: int = core.DOCTOR_ITEMS) -> dict:
+def walk(brain: Brain, shown: int = core.DOCTOR_ITEMS, files: list[dict] | None = None) -> dict:
     """The contracts in the brain: does each name its inputs, process, outputs and one check, and are its
     inputs there? Plus where each pipeline stands, read from its output folders."""
     problems, stopped, runs = [], [], {}
     contracts = 0
-    for item in brain.files():
+    for item in brain.files() if files is None else files:
         if not item["path"].endswith("CONTEXT.md"):
             continue
         parsed = core.parse_note(item["text"])
@@ -449,9 +449,12 @@ def walk(brain: Brain, shown: int = core.DOCTOR_ITEMS) -> dict:
 
 def report(brain: Brain, today: str, shown: int = core.DOCTOR_ITEMS) -> dict:
     """`core.doctor` plus the walk over the contracts on disk. `shown` = 0 lists every place of a finding."""
-    files = brain.files()
-    result = core.doctor(brain.notes(), [item["path"] for item in files], today, shown)
-    extra = walk(brain, shown)
+    files = brain.files()  # read once: a big brain is slow to walk three times
+    every = (core.note_from_file(item["path"], item["text"], item["mtime"]) for item in files
+             if item["path"].endswith(".md") and item["path"] not in core.SPECIAL_FILES)
+    notes = [note for note in every if not core.is_catalog(note)]
+    result = core.doctor(notes, [item["path"] for item in files], today, shown)
+    extra = walk(brain, shown, files)
     result["checks"].append(extra)
     states = [check["state"] for check in result["checks"]]
     result.update(total=len(states), passed=states.count("pass"), warned=states.count("warn"),
