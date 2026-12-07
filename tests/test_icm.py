@@ -96,7 +96,9 @@ class DoctorTests(unittest.TestCase):
                          (10, 1, 7, 2))
 
     def test_each_finding_says_where_and_how_to_fix(self):
-        self.assertEqual(self.checks["numbers"]["items"], ["decisions/0001: 0001-use-postgres, 0001-use-sqlite"])
+        # Which file keeps the number (the older one), what the other is renamed to, and how many links follow.
+        self.assertEqual(self.checks["numbers"]["items"], [
+            "decisions/0001: keep 0001-use-postgres; rename 0001-use-sqlite to start with 0003 (1 link leads to it)"])
         self.assertEqual(self.checks["links"]["items"], ["tasks/old.md: [[missing-note]]"])  # not the picture, not _archive
         self.assertEqual(self.checks["stale"]["items"], [
             "2026-09-01: Write the importer (tasks/old.md)",
@@ -122,7 +124,10 @@ class DoctorTests(unittest.TestCase):
         files = {f"tasks/t{number}.md": note("task", f"T{number}", "todo", "2026-12-01", "[[nowhere]]\n") for number in range(8)}
         links = next(c for c in core.doctor(notes_of(files), list(files), TODAY)["checks"] if c["id"] == "links")
         self.assertEqual((links["count"], len(links["items"]), links["more"]), (8, 5, 3))
-        self.assertIn("and 3 more", core.doctor_text({"checks": [links], "total": 1, "passed": 0, "warned": 1, "failed": 0}))
+        self.assertIn("and 3 more: cairn doctor --all",
+                      core.doctor_text({"checks": [links], "total": 1, "passed": 0, "warned": 1, "failed": 0}))
+        everything = next(c for c in core.doctor(notes_of(files), list(files), TODAY, 0)["checks"] if c["id"] == "links")
+        self.assertEqual((len(everything["items"]), everything["more"]), (8, 0))
 
     def test_a_brief_over_the_limit_is_in_the_way(self):
         original = core.DOCTOR_TOKENS
@@ -180,6 +185,8 @@ class BriefTests(unittest.TestCase):
         pack = core.context_pack(notes_of(files), "small", TODAY)
         self.assertIn("x" * 157 + "...", pack)
         self.assertNotIn("x" * 161, pack)
+        words = {"tasks/words.md": note("task", "word " * 100, "todo", "2026-12-01")}
+        self.assertIn("**" + ("word " * 31).strip() + "...**", core.context_pack(notes_of(words), "small", TODAY))
 
 
 class CliTests(unittest.TestCase):
@@ -268,6 +275,13 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("doctor", "--strict")[0], 1)
         report = json.loads(self.run_cli("doctor", "--json")[1])
         self.assertEqual((report["failed"], report["warned"]), (0, 1))
+        self.write({f"notes/n{number}.md": note("note", f"N{number}", body="[[nowhere]]\n") for number in range(7)})
+        _, short = self.run_cli("doctor")
+        _, full = self.run_cli("doctor", "--all")
+        self.assertIn("and 2 more: cairn doctor --all", short)
+        self.assertNotIn("notes/n6.md", short)
+        self.assertIn("notes/n6.md: [[nowhere]]", full)
+        self.assertNotIn("more: cairn doctor --all", full)
 
     def test_a_pipeline_says_where_it_stands_from_its_files(self):
         self.run_cli("init")

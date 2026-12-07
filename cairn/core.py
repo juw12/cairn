@@ -743,6 +743,17 @@ CONTEXT_SHOWN = 30
 CONTEXT_TITLE = 160
 
 
+def _clip_words(text: str, limit: int) -> str:
+    """Cut at the end of a word when one ends close to the limit, so a title does not stop mid-word."""
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 3]
+    space = cut.rfind(" ")
+    if space >= limit - 40:
+        cut = cut[:space]
+    return cut.rstrip() + "..."
+
+
 def _created(note: dict) -> str:
     value = note["meta"].get("created")
     return value[:10] if isinstance(value, str) else ""
@@ -762,7 +773,7 @@ def context_pack(notes: list[dict], project: str, today: str, budget: int = CONT
     while there is a list left to shorten."""
 
     def bullet(note: dict, short: bool) -> str:
-        title = _clip(note["title"], CONTEXT_TITLE)
+        title = _clip_words(note["title"], CONTEXT_TITLE)
         if short:
             return f"- **{title}** ({note['path']})"
         summary = _summary(note["body"])
@@ -844,7 +855,7 @@ DOCTOR_ITEMS = 5
 STALE_DECISION_DAYS = 30
 STALE_TASK_DAYS = 60
 UNCHECKED_DAYS = 7
-_NUMBERED_RE = re.compile(r"^((?:[a-z]+-)?\d{3,})-")
+_NUMBERED_RE = re.compile(r"^((?:[a-z]+-)?)(\d{3,})-")
 
 
 def _days_before(today: str, days: int) -> str:
@@ -855,8 +866,9 @@ def _archived(path: str) -> bool:
     return any(part == "_archive" for part in path.split("/")[:-1])
 
 
-def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
-    """The walk test of a brain. `paths` is every file Cairn reads in it, notes or not."""
+def doctor(notes: list[dict], paths: list[str], today: str, shown: int = DOCTOR_ITEMS) -> dict:
+    """The walk test of a brain. `paths` is every file Cairn reads in it, notes or not. Each finding
+    lists its first `shown` places and counts the rest; 0 lists them all."""
     have = {path.lower() for path in paths}
     live = [n for n in notes if not _archived(n["path"])]
     checks = []
@@ -869,8 +881,8 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
             "count": count,
             "detail": bad if count else good,
             "fix": fix if count else "",
-            "items": items[:DOCTOR_ITEMS] if count else [],
-            "more": max(0, len(items) - DOCTOR_ITEMS) if count else 0,
+            "items": (items[:shown] if shown else items) if count else [],
+            "more": max(0, len(items) - shown) if count and shown else 0,
         })
 
     add("entry", "Entry file", "fail", 0 if "agents.md" in have else 1,
@@ -887,18 +899,49 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
         "should load.",
         "Decide the open decisions and finish or delete old tasks: the brief lists them.", [])
 
-    numbered: dict[str, list[str]] = {}
+    index = link_index(notes)
+    broken: list[str] = []
+    linked: dict[str, int] = {}
+    for note in live:
+        folder = _folder_of(note["path"])
+        for link in link_targets(note["body"]):
+            target = link["target"]
+            if is_attachment(target):
+                continue
+            found = resolve_target(index, target, note["path"])
+            if found:
+                linked[found] = linked.get(found, 0) + 1
+                continue
+            name = target.lower() if target.lower().endswith(".md") else target.lower() + ".md"
+            if name in have or _join_path(folder.lower(), name) in have:
+                continue
+            broken.append(f"{note['path']}: [[{target}]]")
+
+    numbered: dict[str, list[dict]] = {}
+    highest: dict[str, int] = {}
     for note in live:
         match = _NUMBERED_RE.match(note["slug"]) if note["type"] == "decision" else None
         if match:
-            numbered.setdefault(f"{_folder_of(note['path'])}/{match.group(1)}", []).append(note["slug"])
-    clashes = sorted(key for key, slugs in numbered.items() if len(slugs) > 1)
+            shelf = f"{_folder_of(note['path'])}/{match.group(1)}"
+            numbered.setdefault(shelf + match.group(2), []).append(note)
+            highest[shelf] = max(highest.get(shelf, 0), int(match.group(2)))
+    clashes = sorted(key for key, found in numbered.items() if len(found) > 1)
+    renames = []
+    for key in clashes:
+        found = sorted(numbered[key], key=lambda n: (_created(n), n["slug"]))
+        match = _NUMBERED_RE.match(found[0]["slug"])
+        shelf = f"{_folder_of(found[0]['path'])}/{match.group(1)}"
+        for newer in found[1:]:
+            highest[shelf] += 1
+            free = match.group(1) + str(highest[shelf]).rjust(len(match.group(2)), "0")
+            renames.append(f"{key}: keep {found[0]['slug']}; rename {newer['slug']} to start with {free} "
+                           f"({_many(linked.get(newer['path'], 0), 'link leads', 'links lead')} to it)")
     add("numbers", "Decision numbers", "fail", len(clashes),
         f"{_many(len(clashes), 'decision number is', 'decision numbers are')} used by more than one file, so a "
         "number names two decisions.",
         "Every decision number names one decision.",
-        "Give the newer file the next free number and change the links to it.",
-        [f"{key}: {', '.join(sorted(numbered[key]))}" for key in clashes])
+        "Rename the newer file to the free number shown, and change the links that lead to it.",
+        renames)
 
     folders = [folder for folder in FOLDERS.values()
                if any(n["path"].startswith(folder + "/") for n in notes)
@@ -910,18 +953,6 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
         "Every folder of notes says what goes in it.",
         "cairn doctor --fix writes them.", [folder + "/" for folder in folders])
 
-    index = link_index(notes)
-    broken = []
-    for note in live:
-        folder = _folder_of(note["path"])
-        for link in link_targets(note["body"]):
-            target = link["target"]
-            if is_attachment(target) or resolve_target(index, target, note["path"]):
-                continue
-            name = target.lower() if target.lower().endswith(".md") else target.lower() + ".md"
-            if name in have or _join_path(folder.lower(), name) in have:
-                continue
-            broken.append(f"{note['path']}: [[{target}]]")
     add("links", "Links", "warn", len(broken),
         f"{_many(len(broken), 'link points', 'links point')} at a note that is not there.",
         "Every link between notes leads to a note.",
@@ -954,7 +985,8 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
         f"{_many(len(bare), 'note has', 'notes have')} no header (title, type, tags) and cannot be listed by "
         "kind or status.",
         "Every note has a header.",
-        "Add a header to the notes still in use; move old logs into a folder named _archive, which doctor skips.",
+        "Put a header at the top of each: three lines between --- marks (title, type, tags). A folder of old "
+        "logs can move into a folder named _archive, which doctor skips.",
         [f"{top} {_count_text(count)}" for top, count in sorted(by_folder.items(), key=lambda kv: (-kv[1], kv[0]))])
 
     empty = sorted(n["path"] for n in live if not n["meta"] and not n["body"].strip())
@@ -1010,7 +1042,7 @@ def doctor_text(report: dict) -> str:
         for item in check["items"]:
             lines.append(f"        {item}")
         if check["more"]:
-            lines.append(f"        and {_count_text(check['more'])} more")
+            lines.append(f"        and {_count_text(check['more'])} more: cairn doctor --all")
         if check["fix"]:
             lines.append(f"      Fix: {check['fix']}")
     if report.get("runs"):

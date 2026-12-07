@@ -749,6 +749,16 @@ export const CONTEXT_BUDGET = 24000;
 export const CONTEXT_SHOWN = 30;
 export const CONTEXT_TITLE = 160;
 
+// Cut at the end of a word when one ends close to the limit, so a title does not stop mid-word.
+function clipWords(text, limit) {
+  const chars = [...text];
+  if (chars.length <= limit) return text;
+  let cut = chars.slice(0, limit - 3).join("");
+  const space = [...cut].lastIndexOf(" ");
+  if (space >= limit - 40) cut = [...cut].slice(0, space).join("");
+  return cut.trimEnd() + "...";
+}
+
 const createdDay = (note) => (typeof note.meta.created === "string" ? note.meta.created.slice(0, 10) : "");
 const countText = (number) => number.toLocaleString("en-US");
 // `1 link points`, `27 links point`.
@@ -758,7 +768,7 @@ const charCount = (text) => Array.from(text).length;
 
 export function contextPack(notes, project, today, budget = CONTEXT_BUDGET) {
   const bullet = (note, short) => {
-    const title = clip(note.title, CONTEXT_TITLE);
+    const title = clipWords(note.title, CONTEXT_TITLE);
     if (short) return `- **${title}** (${note.path})`;
     const text = summary(note.body);
     const tags = note.tags.length ? ` \`${note.tags.map((t) => "#" + t).join(" ")}\`` : "";
@@ -841,7 +851,7 @@ export const DOCTOR_ITEMS = 5;
 export const STALE_DECISION_DAYS = 30;
 export const STALE_TASK_DAYS = 60;
 export const UNCHECKED_DAYS = 7;
-const NUMBERED_RE = /^((?:[a-z]+-)?\d{3,})-/;
+const NUMBERED_RE = /^((?:[a-z]+-)?)(\d{3,})-/;
 
 function daysBefore(today, days) {
   const [year, month, day] = today.split("-").map(Number);
@@ -850,8 +860,9 @@ function daysBefore(today, days) {
 
 const archived = (path) => path.split("/").slice(0, -1).includes("_archive");
 
-/** The walk test of a brain. `paths` is every file Cairn reads in it, notes or not. */
-export function doctor(notes, paths, today) {
+/** The walk test of a brain. `paths` is every file Cairn reads in it, notes or not. Each finding lists
+ *  its first `shown` places and counts the rest; 0 lists them all. */
+export function doctor(notes, paths, today, shown = DOCTOR_ITEMS) {
   const have = new Set(paths.map((path) => path.toLowerCase()));
   const live = notes.filter((n) => !archived(n.path));
   const checks = [];
@@ -863,8 +874,8 @@ export function doctor(notes, paths, today) {
       count,
       detail: count ? bad : good,
       fix: count ? fix : "",
-      items: count ? items.slice(0, DOCTOR_ITEMS) : [],
-      more: count ? Math.max(0, items.length - DOCTOR_ITEMS) : 0,
+      items: count ? (shown ? items.slice(0, shown) : items) : [],
+      more: count && shown ? Math.max(0, items.length - shown) : 0,
     });
 
   add("entry", "Entry file", "fail", have.has("agents.md") ? 0 : 1,
@@ -879,19 +890,54 @@ export function doctor(notes, paths, today) {
     `The brief is about ${countText(tokens)} tokens, under the ${countText(DOCTOR_TOKENS)} one step should load.`,
     "Decide the open decisions and finish or delete old tasks: the brief lists them.", []);
 
+  const index = linkIndex(notes);
+  const broken = [];
+  const linked = new Map();
+  for (const note of live) {
+    const folder = folderOf(note.path);
+    for (const link of linkTargets(note.body)) {
+      const target = link.target;
+      if (isAttachment(target)) continue;
+      const found = resolveTarget(index, target, note.path);
+      if (found) {
+        linked.set(found, (linked.get(found) || 0) + 1);
+        continue;
+      }
+      const name = target.toLowerCase().endsWith(".md") ? target.toLowerCase() : target.toLowerCase() + ".md";
+      if (have.has(name) || have.has(joinPath(folder.toLowerCase(), name))) continue;
+      broken.push(`${note.path}: [[${target}]]`);
+    }
+  }
+
   const numbered = new Map();
+  const highest = new Map();
   for (const note of live) {
     const match = note.type === "decision" ? NUMBERED_RE.exec(note.slug) : null;
     if (!match) continue;
-    const key = `${folderOf(note.path)}/${match[1]}`;
-    numbered.set(key, [...(numbered.get(key) || []), note.slug]);
+    const shelf = `${folderOf(note.path)}/${match[1]}`;
+    numbered.set(shelf + match[2], [...(numbered.get(shelf + match[2]) || []), note]);
+    highest.set(shelf, Math.max(highest.get(shelf) || 0, Number(match[2])));
   }
   const clashes = [...numbered.keys()].filter((key) => numbered.get(key).length > 1).sort(byText);
+  const renames = [];
+  for (const key of clashes) {
+    const found = [...numbered.get(key)].sort((a, b) => byText(createdDay(a), createdDay(b)) || byText(a.slug, b.slug));
+    const match = NUMBERED_RE.exec(found[0].slug);
+    const shelf = `${folderOf(found[0].path)}/${match[1]}`;
+    for (const newer of found.slice(1)) {
+      highest.set(shelf, highest.get(shelf) + 1);
+      const free = match[1] + String(highest.get(shelf)).padStart(match[2].length, "0");
+      renames.push(
+        `${key}: keep ${found[0].slug}; rename ${newer.slug} to start with ${free} ` +
+          `(${many(linked.get(newer.path) || 0, "link leads", "links lead")} to it)`,
+      );
+    }
+  }
   add("numbers", "Decision numbers", "fail", clashes.length,
     `${many(clashes.length, "decision number is", "decision numbers are")} used by more than one file, so a number names two decisions.`,
     "Every decision number names one decision.",
-    "Give the newer file the next free number and change the links to it.",
-    clashes.map((key) => `${key}: ${[...numbered.get(key)].sort(byText).join(", ")}`));
+    "Rename the newer file to the free number shown, and change the links that lead to it.",
+    renames);
 
   const folders = Object.values(FOLDERS).filter(
     (folder) => notes.some((n) => n.path.startsWith(folder + "/")) && !have.has(`${folder}/context.md`),
@@ -903,18 +949,6 @@ export function doctor(notes, paths, today) {
     "Every folder of notes says what goes in it.",
     "cairn doctor --fix writes them.", folders.map((folder) => folder + "/"));
 
-  const index = linkIndex(notes);
-  const broken = [];
-  for (const note of live) {
-    const folder = folderOf(note.path);
-    for (const link of linkTargets(note.body)) {
-      const target = link.target;
-      if (isAttachment(target) || resolveTarget(index, target, note.path)) continue;
-      const name = target.toLowerCase().endsWith(".md") ? target.toLowerCase() : target.toLowerCase() + ".md";
-      if (have.has(name) || have.has(joinPath(folder.toLowerCase(), name))) continue;
-      broken.push(`${note.path}: [[${target}]]`);
-    }
-  }
   add("links", "Links", "warn", broken.length,
     `${many(broken.length, "link points", "links point")} at a note that is not there.`,
     "Every link between notes leads to a note.",
@@ -952,7 +986,8 @@ export function doctor(notes, paths, today) {
   add("headers", "Headers", "warn", bare.length,
     `${many(bare.length, "note has", "notes have")} no header (title, type, tags) and cannot be listed by kind or status.`,
     "Every note has a header.",
-    "Add a header to the notes still in use; move old logs into a folder named _archive, which doctor skips.",
+    "Put a header at the top of each: three lines between --- marks (title, type, tags). A folder of old " +
+      "logs can move into a folder named _archive, which doctor skips.",
     [...byFolder.entries()]
       .sort((a, b) => b[1] - a[1] || byText(a[0], b[0]))
       .map(([top, count]) => `${top} ${countText(count)}`));

@@ -144,8 +144,9 @@ def agents_text(brain: Brain) -> str:
         "",
         "## Start here",
         "",
-        "1. Read `CONTEXT.md` at the top when it is there: what is being done now, what is next, the decisions",
-        "   in force. `cairn context` writes it; it is never longer than one step should load.",
+        "1. Read `CONTEXT.md` at the top when it is there. It is the brief: what is being done now, what is next,",
+        "   the decisions in force. `cairn context` writes it from the notes, so it changes with them, and it is",
+        "   never longer than one step should load. This file does not change with the notes.",
         "2. A decision with status accepted is a rule. Follow it, or supersede it with a new decision.",
         "3. Find a note by searching, not by listing a folder: `cairn list --type task --status todo`, the Cairn",
         "   MCP server, or the memory skill of your AI app.",
@@ -160,8 +161,9 @@ def agents_text(brain: Brain) -> str:
     if others:
         shown = ", ".join(f"`{name}/`" for name in others[:OTHER_FOLDERS])
         rest = len(others) - OTHER_FOLDERS
-        lines += ["", f"Other folders: {shown}{f' and {rest} more' if rest > 0 else ''}. One that has a `CONTEXT.md`",
-                  "says what it is for."]
+        lines += ["", f"Other folders: {shown}{f' and {rest} more' if rest > 0 else ''}.",
+                  "A folder with a `CONTEXT.md` says there what it is for. For one without, nothing here can say:",
+                  "search it, or read its newest note."]
     lines += [
         "",
         "## Is the brain in order?",
@@ -406,7 +408,7 @@ def _stage_state(folder: Path) -> str:
     return "made, waits for its check" if made else "empty"
 
 
-def walk(brain: Brain) -> dict:
+def walk(brain: Brain, shown: int = core.DOCTOR_ITEMS) -> dict:
     """The contracts in the brain: does each name its inputs, process, outputs and one check, and are its
     inputs there? Plus where each pipeline stands, read from its output folders."""
     problems, stopped, runs = [], [], {}
@@ -439,17 +441,17 @@ def walk(brain: Brain) -> dict:
                         "outputs and check." if contracts else "There are no contracts yet."),
         "fix": ("Give the contract the section it lacks, or put the input where it says." if problems
                 else "Read the check.md of the stage, fix its output and run its check again." if stopped else ""),
-        "items": (problems or stopped)[:core.DOCTOR_ITEMS],
-        "more": max(0, count - core.DOCTOR_ITEMS),
+        "items": (problems or stopped)[:shown] if shown else (problems or stopped),
+        "more": max(0, count - shown) if shown else 0,
         "runs": [f"{name}: " + "; ".join(states) for name, states in sorted(runs.items())],
     }
 
 
-def report(brain: Brain, today: str) -> dict:
-    """`core.doctor` plus the walk over the contracts on disk."""
+def report(brain: Brain, today: str, shown: int = core.DOCTOR_ITEMS) -> dict:
+    """`core.doctor` plus the walk over the contracts on disk. `shown` = 0 lists every place of a finding."""
     files = brain.files()
-    result = core.doctor(brain.notes(), [item["path"] for item in files], today)
-    extra = walk(brain)
+    result = core.doctor(brain.notes(), [item["path"] for item in files], today, shown)
+    extra = walk(brain, shown)
     result["checks"].append(extra)
     states = [check["state"] for check in result["checks"]]
     result.update(total=len(states), passed=states.count("pass"), warned=states.count("warn"),
