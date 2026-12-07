@@ -861,6 +861,8 @@ def context_pack(notes: list[dict], project: str, today: str, budget: int = CONT
 # (no entry file, a brief too big to load, a number that names two decisions); `warn` is decay.
 DOCTOR_TOKENS = 8000
 DOCTOR_ITEMS = 5
+DOCTOR_LISTED = 30  # what `cairn doctor` prints for a finding before it counts the rest
+SHELF_NOTES = 20  # a folder with this many notes is a shelf: it says what it holds
 STALE_DECISION_DAYS = 30
 STALE_TASK_DAYS = 60
 UNCHECKED_DAYS = 7
@@ -904,8 +906,8 @@ def doctor(notes: list[dict], paths: list[str], today: str, shown: int = DOCTOR_
     add("brief", "Brief", "fail", 1 if tokens > DOCTOR_TOKENS else 0,
         f"The brief is about {_count_text(tokens)} tokens; one step should load no more than "
         f"{_count_text(DOCTOR_TOKENS)}.",
-        f"The brief is about {_count_text(tokens)} tokens, under the {_count_text(DOCTOR_TOKENS)} one step "
-        "should load.",
+        f"The brief is about {_count_text(tokens)} tokens, under the {_count_text(DOCTOR_TOKENS)} that one step "
+        "of work should load.",
         "Decide the open decisions and finish or delete old tasks: the brief lists them.", [])
 
     index = link_index(notes)
@@ -952,15 +954,24 @@ def doctor(notes: list[dict], paths: list[str], today: str, shown: int = DOCTOR_
         "Rename the newer file to the free number shown, and change the links that lead to it.",
         renames)
 
-    folders = [folder for folder in FOLDERS.values()
-               if any(n["path"].startswith(folder + "/") for n in notes)
-               and f"{folder}/context.md" not in have]
-    add("contracts", "Folder contracts", "warn", len(folders),
-        _many(len(folders), "folder has no CONTEXT.md that says what goes in it",
+    held: dict[str, int] = {}
+    for note in live:
+        if "/" in note["path"]:
+            top = note["path"].split("/")[0]
+            held[top] = held.get(top, 0) + 1
+    own = list(FOLDERS.values())
+    folders = [folder for folder in own if held.get(folder) and f"{folder}/context.md" not in have]
+    shelves = sorted(folder for folder, count in held.items()
+                     if folder not in own and count >= SHELF_NOTES and f"{folder.lower()}/context.md" not in have)
+    add("contracts", "Folder contracts", "warn", len(folders) + len(shelves),
+        _many(len(folders) + len(shelves), "folder has no CONTEXT.md that says what goes in it",
               "folders have no CONTEXT.md that says what goes in them")
         + ", how a note there is made and how it is checked.",
         "Every folder of notes says what goes in it.",
-        "cairn doctor --fix writes them.", [folder + "/" for folder in folders])
+        "cairn doctor --fix writes the ones marked (--fix). Write the others by hand, in the shape of "
+        "tasks/CONTEXT.md: one job, inputs, process, outputs, one check.",
+        [f"{folder}/ (--fix)" for folder in folders]
+        + [f"{folder}/ ({_count_text(held[folder])} notes)" for folder in shelves])
 
     add("links", "Links", "warn", len(broken),
         f"{_many(len(broken), 'link points', 'links point')} at a note that is not there.",
@@ -1002,7 +1013,7 @@ def doctor(notes: list[dict], paths: list[str], today: str, shown: int = DOCTOR_
     add("empty", "Empty notes", "warn", len(empty),
         f"{_many(len(empty), 'note is an empty file', 'notes are empty files')}.",
         "No note is an empty file.",
-        "Delete them, or write what they were for.", empty)
+        "Delete them: an empty file says nothing, and git keeps what was there.", empty)
 
     titled: dict[str, list[str]] = {}
     for note in live:
@@ -1014,8 +1025,9 @@ def doctor(notes: list[dict], paths: list[str], today: str, shown: int = DOCTOR_
         f"{_many(len(doubles), 'title is', 'titles are')} used by more than one note of the same kind, so a "
         "fact has two homes.",
         "No two notes of a kind share a title.",
-        "Merge them into one note and link to it from where the other was.",
-        [f"{key}: {', '.join(sorted(titled[key]))}" for key in doubles])
+        "Keep the one more links lead to, move into it what only the other says, and delete the other.",
+        [f"{key}: " + ", ".join(f"{path} ({_many(linked.get(path, 0), 'link', 'links')})" for path in sorted(titled[key]))
+         for key in doubles])
 
     since = _days_before(today, UNCHECKED_DAYS)
     unchecked = []
@@ -1029,7 +1041,8 @@ def doctor(notes: list[dict], paths: list[str], today: str, shown: int = DOCTOR_
         f"{_many(len(unchecked), 'session', 'sessions')} of the last {UNCHECKED_DAYS} days ended as shipped "
         "with no check in the log: nothing says what was run to know the work is right.",
         f"Every session shipped in the last {UNCHECKED_DAYS} days names its check.",
-        'End a session with what was run and what it said: cairn vibe end --result shipped --check "pass: 71 tests".',
+        'From now on end a session with what was run and what it said: cairn vibe end --result shipped --check '
+        f'"pass: 71 tests". Nothing to do for these: they leave the list after {UNCHECKED_DAYS} days.',
         [f"{_clip(n['title'], 90)} ({n['path']})" for n in unchecked])
 
     states = [check["state"] for check in checks]
@@ -1061,7 +1074,8 @@ def doctor_text(report: dict) -> str:
     lines.append("")
     lines.append(f"{report['passed']} of {report['total']} checks pass, {report['warned']} to tidy, "
                  f"{report['failed']} in the way of an assistant.")
-    lines.append("Doctor only reads: it never moves, renames or deletes a note.")
+    lines.append("cairn doctor only reads. With --fix it writes AGENTS.md and a CONTEXT.md per folder, and it "
+                 "never changes a note.")
     return "\n".join(lines) + "\n"
 
 
