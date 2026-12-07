@@ -30,7 +30,7 @@ import { initRichContent } from "./rich.js";
 import { canvasCount, canvasView, flushCanvas, wireCanvas } from "./canvas.js";
 import { autopilotCount, autopilotView, jobAction, previewBrief, queueDone, queueItems, queueToggle, removePro, selectJob, toggleEnabled, wireAutopilot } from "./autopilot.js";
 import { hidePanel, movePanel, openPanel, resetLayout, showAllPanels, togglePanel, wirePanels } from "./vibelayout.js";
-import { pickChartDay, setChartMetric, setChartRange, showNeeds, wireHome } from "./home.js";
+import { checkHealth, pickChartDay, setChartMetric, setChartRange, showNeeds, wireHome } from "./home.js";
 import { renameDevice, sayHandoff, sendHandoff, toggleHandoff, toggleHandoffForm, toggleSettled } from "./handoffs.js";
 import { projectsAction, projectsView, submitProjectsOwner } from "./projects.js";
 import { diaryView, setDiaryDevice, showAllDiaryTasks, toggleDiaryDay } from "./diaryview.js";
@@ -416,6 +416,7 @@ function wireGlobal() {
       "handoff-settled": toggleSettled,
       "handoff-rename": renameDevice,
       "handoff-say": () => sayHandoff(actionEl.dataset.thread, actionEl.dataset.says),
+      "home-health": () => checkHealth() && renderView(),
       "home-needs-all": () => {
         showNeeds();
         setView("notes");

@@ -272,10 +272,25 @@ def check(brain: Brain, command: list[str], echo=print, session_slug: str = "") 
     return code, saved
 
 
-def end(brain: Brain, result: str = "shipped", summary: str = "", session_slug: str = "") -> dict:
+_VERDICT_RE = re.compile(r"^(pass|fail)[:,]?\s*", re.I)
+
+
+def check_line(check: str) -> str:
+    """`--check "pass: 71 tests"` as a log line. Words that do not begin with fail are a pass."""
+    text = _one_line(check)
+    if not text:
+        return ""
+    kind = "fail" if text.lower().startswith("fail") else "pass"
+    return f"{kind}: {_VERDICT_RE.sub('', text) or kind}"
+
+
+def end(brain: Brain, result: str = "shipped", summary: str = "", session_slug: str = "", check: str = "") -> dict:
+    """End the live session. `check` is what was run to know the work is right, logged before the end."""
     if result not in RESULTS:
         raise VibeError(f"Result must be one of {', '.join(RESULTS)}")
     session = _require_live(brain, session_slug)
+    if check_line(check):
+        _save(brain, session, line=check_line(check))
     changes = {"status": result, "ended": now_stamp()}
     activity = git_activity(brain, str(session["meta"].get("started", "")), str(session["meta"].get("base", "")))
     if activity["available"]:

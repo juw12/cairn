@@ -80,6 +80,7 @@ const PAGES = {
       { id: "devices", label: "Computers" },
       { id: "log", label: "Today's log" },
       { id: "focus", label: "In focus" },
+      { id: "health", label: "Brain health" },
     ],
     folded: [],
   },

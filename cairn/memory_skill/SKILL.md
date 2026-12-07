@@ -26,6 +26,7 @@ Run the two scripts with this Python, the one Cairn runs on:
        recall.py search "two or three words" [--type decision|task|idea|note|journal|session] [--limit 10]
        recall.py recent [--days 3]
        recall.py brief
+       recall.py doctor
 
 3. Never say "I don't know that" about one of the user's projects, devices or preferences before searching.
 4. Look at what the user's other computers left for this one: `recall.py handoffs`. Tell the user what is

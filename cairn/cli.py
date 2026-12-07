@@ -19,7 +19,10 @@ def _today() -> str:
 
 
 def cmd_init(brain: Brain, args) -> int:
+    from . import icm
+
     created = brain.init()
+    created += [line[2:] for line in icm.fix(brain) if line.startswith("+ ")]
     print(f"Brain ready at {brain.dir}")
     for item in created:
         print(f"  + {item}")
@@ -146,6 +149,55 @@ def cmd_context(brain: Brain, args) -> int:
     brain.dir.mkdir(parents=True, exist_ok=True)
     (brain.dir / "CONTEXT.md").write_text(pack, encoding="utf-8", newline="\n")
     print(f"Wrote {brain.dir / 'CONTEXT.md'} ({len(pack.splitlines())} lines)")
+    return 0
+
+
+def cmd_doctor(brain: Brain, args) -> int:
+    """The walk test: can an assistant with no memory find its way from the files alone?"""
+    from . import icm
+
+    if not brain.dir.exists():
+        print(f"No brain at {brain.dir}. Make one with: cairn init", file=sys.stderr)
+        return 1
+    if args.fix:
+        written = icm.fix(brain, pointers=args.pointers)
+        for line in written:
+            print(f"  {line}")
+        print(f"Wrote {len(written)} file(s)." if written else "Nothing to write: the entry file and the contracts are there.")
+        print()
+    report = icm.report(brain, _today())
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        sys.stdout.write(core.doctor_text(report))
+    return 1 if report["failed"] or (args.strict and report["warned"]) else 0
+
+
+def cmd_index(brain: Brain, args) -> int:
+    from . import icm
+
+    try:
+        for folder in args.folders:
+            print(f"Wrote brain/{icm.write_index(brain, folder)}")
+    except icm.IcmError as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_scaffold(brain: Brain, args) -> int:
+    from . import icm
+
+    try:
+        created = icm.scaffold(brain, args.form, " ".join(args.name), [s.strip() for s in (args.stages or "").split(",")])
+    except icm.IcmError as error:
+        print(error, file=sys.stderr)
+        return 1
+    for path in created:
+        if not path.endswith(".gitkeep"):
+            print(f"  + {path}")
+    print("Every CONTEXT.md is a starting point: write what the step reads, does and how it is checked. "
+          "Then: cairn doctor")
     return 0
 
 
@@ -368,8 +420,13 @@ def cmd_vibe(brain: Brain, args) -> int:
             _say_limit(brain)
             return code
         elif args.action == "end":
-            note = vibe.end(brain, args.result, " ".join(args.text), session_slug=args.session or "")
+            note = vibe.end(brain, args.result, " ".join(args.text), session_slug=args.session or "",
+                            check=args.check or "")
             print(f"Ended as {args.result}: brain/{note['path']}")
+            steps = core.session_log(core.parse_note(note["text"])["body"])
+            if args.result == "shipped" and not any(step["kind"] == "pass" for step in steps):
+                print('No check is in this session\'s log. Next time say what was run: '
+                      'cairn vibe end --result shipped --check "pass: 71 tests"')
         elif args.action == "watch":
             return _vibe_watch(brain, args)
         elif args.action == "github":
@@ -1158,6 +1215,24 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("todos", help="list TODO/FIXME comments in the code")
     context_parser = sub.add_parser("context", help="write brain/CONTEXT.md for teammates and AI assistants")
     context_parser.add_argument("--stdout", action="store_true", help="print instead of writing the file")
+    doctor_parser = sub.add_parser(
+        "doctor",
+        help="walk the brain as an assistant with no memory would: entry file, brief size, links, numbers, "
+             "old open items, contracts. Exit 1 when something is in its way",
+    )
+    doctor_parser.add_argument("--fix", action="store_true", help="first write what Cairn can write: AGENTS.md and a CONTEXT.md in each folder of notes (a file that exists is left alone)")
+    doctor_parser.add_argument("--pointers", action="store_true", help="with --fix: also CLAUDE.md and GEMINI.md, one line each that points at AGENTS.md")
+    doctor_parser.add_argument("--strict", action="store_true", help="exit 1 on anything to tidy as well")
+    doctor_parser.add_argument("--json", action="store_true", help="print the report as JSON")
+    index_parser = sub.add_parser("index", help="write FOLDER/_index.md: how many notes, by status and month, and the newest by name")
+    index_parser.add_argument("folders", nargs="+", metavar="FOLDER")
+    scaffold_parser = sub.add_parser(
+        "scaffold",
+        help='make a workspace an assistant can walk: cairn scaffold pipeline "Podcast" --stages "research,script,production"',
+    )
+    scaffold_parser.add_argument("form", choices=["pipeline", "library", "map"], help="pipeline: the same steps each run; library: records of one kind; map: what a repo or vault holds and what a change moves")
+    scaffold_parser.add_argument("name", nargs="+")
+    scaffold_parser.add_argument("--stages", help="pipeline: the steps in order, separated by commas")
     obsidian_parser = sub.add_parser(
         "obsidian",
         help="import an Obsidian vault and keep it in sync both ways",
@@ -1200,6 +1275,7 @@ def build_parser() -> argparse.ArgumentParser:
     vibe_parser.add_argument("--agent", help="start: who is coding, e.g. claude, copilot, cursor; hand: the AI app that does it there (vector, opencode)")
     vibe_parser.add_argument("--session", help="which live session to write to (default: $CAIRN_SESSION, else the newest one of this computer)")
     vibe_parser.add_argument("--result", default="shipped", choices=["shipped", "partial", "dropped"], help="end: the outcome")
+    vibe_parser.add_argument("--check", metavar="TEXT", help='end: what was run to know the work is right and what it said, e.g. "pass: 71 tests" or "fail: 2 tests"; logged before the end')
     vibe_parser.add_argument("--once", action="store_true", help="watch: one pass, then exit")
     vibe_parser.add_argument("--every", type=int, default=60, help="watch: seconds between passes (default 60)")
     vibe_parser.add_argument("--idle", type=int, default=30, help="watch: minutes without activity before a session ends (default 30)")
@@ -1558,6 +1634,9 @@ def main(argv: list[str] | None = None) -> int:
         "list": cmd_list,
         "todos": cmd_todos,
         "context": cmd_context,
+        "doctor": cmd_doctor,
+        "index": cmd_index,
+        "scaffold": cmd_scaffold,
         "obsidian": cmd_obsidian,
         "publish": cmd_publish,
         "vibe": cmd_vibe,

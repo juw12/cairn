@@ -36,7 +36,10 @@ export function readOnlyBanner() {
 }
 
 function brainNotes(files) {
-  return files.filter((f) => !core.SPECIAL_FILES.includes(f.path)).map((f) => core.noteFromFile(f.path, f.text, f.mtime));
+  return files
+    .filter((f) => !core.SPECIAL_FILES.includes(f.path))
+    .map((f) => core.noteFromFile(f.path, f.text, f.mtime))
+    .filter((note) => !core.isCatalog(note));
 }
 
 function proofOfWork(notes) {

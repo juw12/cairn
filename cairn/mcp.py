@@ -245,6 +245,12 @@ def _tool_context(brain: Brain, args: dict) -> str:
     return core.context_pack(brain.notes(), brain.project_name, _today())
 
 
+def _tool_doctor(brain: Brain, args: dict) -> str:
+    from . import icm
+
+    return core.doctor_text(icm.report(brain, _today()))
+
+
 def _tool_recent(brain: Brain, args: dict) -> str:
     days = max(1, min(int(args.get("days") or 7), 60))
     notes = brain.notes()
@@ -440,6 +446,13 @@ TOOLS: list[dict] = [
         "inputSchema": {"type": "object", "properties": {}},
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
         "handler": _tool_context,
+    },
+    {
+        "name": "doctor",
+        "description": "Is the brain in order? Walks it as an assistant with no memory would: entry file, size of the brief, decision numbers used twice, links that lead nowhere, old open decisions and tasks, notes without a header, folder contracts, sessions shipped without a check. Each finding says how to fix it.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+        "handler": _tool_doctor,
     },
     {
         "name": "recent",

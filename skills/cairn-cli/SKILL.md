@@ -68,7 +68,11 @@ Each command ends by saying whether the message was sent now or goes with the br
 
 ```bash
 cairn init                                # create the brain folder layout; never overwrites
-cairn context                             # write CONTEXT.md: doing now, up next, decisions in force, open questions
+cairn context                             # write CONTEXT.md: doing now, up next, decisions in force, open questions (never over 8,000 tokens)
+cairn doctor                              # is the brain in order for an assistant with no memory? exit 1 when something is in its way
+cairn doctor --fix                        # first write AGENTS.md and a CONTEXT.md per folder of notes; a file that exists is left alone
+cairn index sessions                      # write sessions/_index.md: counts by status and month, the newest by name
+cairn scaffold pipeline "Podcast" --stages "research,script,production"   # numbered steps with a contract and a check each (also: library, map)
 cairn publish --dry-run                   # show which notes marked "publish: true" would go to the public brain
 cairn publish --to owner/repo             # copy those notes to the public repo in one commit, with a web page of them (search box, sitemap) at https://owner.github.io/repo/
 cairn publish --site folder --url https://example.org/   # the same web page as plain files, for any web host
