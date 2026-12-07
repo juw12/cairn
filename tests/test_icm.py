@@ -110,6 +110,13 @@ class DoctorTests(unittest.TestCase):
         for check in self.report["checks"]:
             self.assertEqual(bool(check["fix"]), check["state"] != "pass", check["id"])
             self.assertTrue(check["detail"])
+        # One of a thing reads as one.
+        self.assertEqual(self.checks["links"]["detail"], "1 link points at a note that is not there.")
+        self.assertEqual(self.checks["numbers"]["detail"],
+                         "1 decision number is used by more than one file, so a number names two decisions.")
+        self.assertEqual(self.checks["stale"]["detail"],
+                         "1 decision has waited more than 30 days for a yes or no. 1 task has been on todo for more "
+                         "than 60 days. Every assistant reads an open item as still wanted.")
 
     def test_a_long_list_shows_five_and_counts_the_rest(self):
         files = {f"tasks/t{number}.md": note("task", f"T{number}", "todo", "2026-12-01", "[[nowhere]]\n") for number in range(8)}
@@ -283,7 +290,7 @@ class CliTests(unittest.TestCase):
         code, out = self.run_cli("doctor")
         self.assertEqual(code, 0)  # a stopped run is where the work stands, not a broken brain
         self.assertIn("01_research passed; 02_script stopped (fail: longer than 90 seconds)", out)
-        self.assertIn("warn  Contracts: 1 pipeline stages stopped at a failed check.", out)
+        self.assertIn("warn  Contracts: 1 pipeline stage stopped at a failed check.", out)
 
     def test_a_contract_whose_input_is_gone_is_in_the_way(self):
         self.run_cli("init")

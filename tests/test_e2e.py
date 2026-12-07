@@ -2442,6 +2442,9 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("There is no AGENTS.md at the top of the brain", entry)
         self.assertIn("Fix: cairn doctor --fix writes it.", entry)
         self.assertRegex(page.inner_text(health), r"\d+ of 10 checks pass")
+        cut = page.eval_on_selector_all(f"{health} [data-check] .hr-title, {health} [data-check] .hr-meta",
+                                        "els => els.filter((e) => e.scrollHeight > e.clientHeight + 1).length")
+        self.assertEqual(cut, 0)  # a finding and its fix are read in full, never cut after two lines
         lede = page.inner_text(".today .lede")
         self.assertIn("2 sessions working on 2 computers", lede)
         self.assertIn("5 things waiting for you", lede)

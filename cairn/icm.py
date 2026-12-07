@@ -431,11 +431,12 @@ def walk(brain: Brain) -> dict:
         "title": "Contracts",
         "state": "fail" if problems else "warn" if stopped else "pass",
         "count": count,
-        "detail": (f"{len(problems):,} things in the contracts do not hold: a step would start without knowing "
-                   "what to read or how it is checked." if problems
-                   else f"{len(stopped):,} pipeline stages stopped at a failed check." if stopped
-                   else f"{contracts:,} contracts name their inputs, process, outputs and check."
-                   if contracts else "There are no contracts yet."),
+        "detail": (f"{core._many(len(problems), 'thing in the contracts does', 'things in the contracts do')} "
+                   "not hold: a step would start without knowing what to read or how it is checked." if problems
+                   else f"{core._many(len(stopped), 'pipeline stage', 'pipeline stages')} stopped at a failed check."
+                   if stopped
+                   else f"{core._many(contracts, 'contract names its', 'contracts name their')} inputs, process, "
+                        "outputs and check." if contracts else "There are no contracts yet."),
         "fix": ("Give the contract the section it lacks, or put the input where it says." if problems
                 else "Read the check.md of the stage, fix its output and run its check again." if stopped else ""),
         "items": (problems or stopped)[:core.DOCTOR_ITEMS],

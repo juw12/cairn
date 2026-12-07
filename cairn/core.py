@@ -752,6 +752,11 @@ def _count_text(number: int) -> str:
     return f"{number:,}"
 
 
+def _many(number: int, one: str, many: str) -> str:
+    """`1 link points`, `27 links point`."""
+    return f"{_count_text(number)} {one if number == 1 else many}"
+
+
 def context_pack(notes: list[dict], project: str, today: str, budget: int = CONTEXT_BUDGET) -> str:
     """A compact brief of the brain for teammates and AI assistants, never longer than `budget` characters
     while there is a list left to shorten."""
@@ -889,8 +894,8 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
             numbered.setdefault(f"{_folder_of(note['path'])}/{match.group(1)}", []).append(note["slug"])
     clashes = sorted(key for key, slugs in numbered.items() if len(slugs) > 1)
     add("numbers", "Decision numbers", "fail", len(clashes),
-        f"{_count_text(len(clashes))} decision numbers are used by more than one file, so a number names "
-        "two decisions.",
+        f"{_many(len(clashes), 'decision number is', 'decision numbers are')} used by more than one file, so a "
+        "number names two decisions.",
         "Every decision number names one decision.",
         "Give the newer file the next free number and change the links to it.",
         [f"{key}: {', '.join(sorted(numbered[key]))}" for key in clashes])
@@ -899,8 +904,9 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
                if any(n["path"].startswith(folder + "/") for n in notes)
                and f"{folder}/context.md" not in have]
     add("contracts", "Folder contracts", "warn", len(folders),
-        f"{_count_text(len(folders))} folders have no CONTEXT.md that says what goes in them, how a note "
-        "there is made and how it is checked.",
+        _many(len(folders), "folder has no CONTEXT.md that says what goes in it",
+              "folders have no CONTEXT.md that says what goes in them")
+        + ", how a note there is made and how it is checked.",
         "Every folder of notes says what goes in it.",
         "cairn doctor --fix writes them.", [folder + "/" for folder in folders])
 
@@ -917,7 +923,7 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
                 continue
             broken.append(f"{note['path']}: [[{target}]]")
     add("links", "Links", "warn", len(broken),
-        f"{_count_text(len(broken))} links point at a note that is not there.",
+        f"{_many(len(broken), 'link points', 'links point')} at a note that is not there.",
         "Every link between notes leads to a note.",
         "Write the note, or change the link to the note that was meant.", broken)
 
@@ -928,9 +934,13 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
     old_tasks = [n for n in live if n["type"] == "task" and n["status"] == "todo" and "" < _created(n) <= task_day]
     oldest = sorted(old_decisions + old_tasks, key=lambda n: (_created(n), n["path"]))
     add("stale", "Old open items", "warn", len(oldest),
-        f"{_count_text(len(old_decisions))} decisions have waited more than {STALE_DECISION_DAYS} days for a "
-        f"yes or no, and {_count_text(len(old_tasks))} tasks have been on todo for more than {STALE_TASK_DAYS}. "
-        "Every assistant reads them as still wanted.",
+        " ".join(part for part in (
+            f"{_many(len(old_decisions), 'decision has', 'decisions have')} waited more than "
+            f"{STALE_DECISION_DAYS} days for a yes or no." if old_decisions else "",
+            f"{_many(len(old_tasks), 'task has', 'tasks have')} been on todo for more than {STALE_TASK_DAYS} days."
+            if old_tasks else "",
+            "Every assistant reads an open item as still wanted.",
+        ) if part),
         "No decision or task has been left open for long.",
         "Accept or supersede each decision; start, finish or delete each task.",
         [f"{_created(n)}: {_clip(n['title'], 90)} ({n['path']})" for n in oldest])
@@ -941,7 +951,7 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
         top = note["path"].split("/")[0] + "/" if "/" in note["path"] else "(top of the brain)"
         by_folder[top] = by_folder.get(top, 0) + 1
     add("headers", "Headers", "warn", len(bare),
-        f"{_count_text(len(bare))} notes have no header (title, type, tags), so they cannot be listed by "
+        f"{_many(len(bare), 'note has', 'notes have')} no header (title, type, tags) and cannot be listed by "
         "kind or status.",
         "Every note has a header.",
         "Add a header to the notes still in use; move old logs into a folder named _archive, which doctor skips.",
@@ -949,7 +959,7 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
 
     empty = sorted(n["path"] for n in live if not n["meta"] and not n["body"].strip())
     add("empty", "Empty notes", "warn", len(empty),
-        f"{_count_text(len(empty))} notes are empty files.",
+        f"{_many(len(empty), 'note is an empty file', 'notes are empty files')}.",
         "No note is an empty file.",
         "Delete them, or write what they were for.", empty)
 
@@ -960,8 +970,8 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
             titled.setdefault(f"{note['type']}: {slugify(note['title'])}", []).append(note["path"])
     doubles = sorted(key for key, found in titled.items() if len(found) > 1)
     add("doubles", "One home per fact", "warn", len(doubles),
-        f"{_count_text(len(doubles))} titles are used by more than one note of the same kind, so a fact "
-        "has two homes.",
+        f"{_many(len(doubles), 'title is', 'titles are')} used by more than one note of the same kind, so a "
+        "fact has two homes.",
         "No two notes of a kind share a title.",
         "Merge them into one note and link to it from where the other was.",
         [f"{key}: {', '.join(sorted(titled[key]))}" for key in doubles])
@@ -975,8 +985,8 @@ def doctor(notes: list[dict], paths: list[str], today: str) -> dict:
             unchecked.append(note)
     unchecked.sort(key=lambda n: (n["meta"]["ended"], n["path"]), reverse=True)
     add("unchecked", "Checks", "warn", len(unchecked),
-        f"{_count_text(len(unchecked))} sessions of the last {UNCHECKED_DAYS} days ended as shipped with no "
-        "check in their log: nothing says what was run to know the work is right.",
+        f"{_many(len(unchecked), 'session', 'sessions')} of the last {UNCHECKED_DAYS} days ended as shipped "
+        "with no check in the log: nothing says what was run to know the work is right.",
         f"Every session shipped in the last {UNCHECKED_DAYS} days names its check.",
         'End a session with what was run and what it said: cairn vibe end --result shipped --check "pass: 71 tests".',
         [f"{_clip(n['title'], 90)} ({n['path']})" for n in unchecked])

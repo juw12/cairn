@@ -751,6 +751,8 @@ export const CONTEXT_TITLE = 160;
 
 const createdDay = (note) => (typeof note.meta.created === "string" ? note.meta.created.slice(0, 10) : "");
 const countText = (number) => number.toLocaleString("en-US");
+// `1 link points`, `27 links point`.
+const many = (number, one, plural) => `${countText(number)} ${number === 1 ? one : plural}`;
 // Characters as Python counts them (an emoji is one, not two).
 const charCount = (text) => Array.from(text).length;
 
@@ -886,7 +888,7 @@ export function doctor(notes, paths, today) {
   }
   const clashes = [...numbered.keys()].filter((key) => numbered.get(key).length > 1).sort(byText);
   add("numbers", "Decision numbers", "fail", clashes.length,
-    `${countText(clashes.length)} decision numbers are used by more than one file, so a number names two decisions.`,
+    `${many(clashes.length, "decision number is", "decision numbers are")} used by more than one file, so a number names two decisions.`,
     "Every decision number names one decision.",
     "Give the newer file the next free number and change the links to it.",
     clashes.map((key) => `${key}: ${[...numbered.get(key)].sort(byText).join(", ")}`));
@@ -895,8 +897,9 @@ export function doctor(notes, paths, today) {
     (folder) => notes.some((n) => n.path.startsWith(folder + "/")) && !have.has(`${folder}/context.md`),
   );
   add("contracts", "Folder contracts", "warn", folders.length,
-    `${countText(folders.length)} folders have no CONTEXT.md that says what goes in them, how a note there is ` +
-      "made and how it is checked.",
+    many(folders.length, "folder has no CONTEXT.md that says what goes in it",
+      "folders have no CONTEXT.md that says what goes in them") +
+      ", how a note there is made and how it is checked.",
     "Every folder of notes says what goes in it.",
     "cairn doctor --fix writes them.", folders.map((folder) => folder + "/"));
 
@@ -913,7 +916,7 @@ export function doctor(notes, paths, today) {
     }
   }
   add("links", "Links", "warn", broken.length,
-    `${countText(broken.length)} links point at a note that is not there.`,
+    `${many(broken.length, "link points", "links point")} at a note that is not there.`,
     "Every link between notes leads to a note.",
     "Write the note, or change the link to the note that was meant.", broken);
 
@@ -926,9 +929,15 @@ export function doctor(notes, paths, today) {
     (a, b) => byText(createdDay(a), createdDay(b)) || byText(a.path, b.path),
   );
   add("stale", "Old open items", "warn", oldest.length,
-    `${countText(oldDecisions.length)} decisions have waited more than ${STALE_DECISION_DAYS} days for a ` +
-      `yes or no, and ${countText(oldTasks.length)} tasks have been on todo for more than ${STALE_TASK_DAYS}. ` +
-      "Every assistant reads them as still wanted.",
+    [
+      oldDecisions.length
+        ? `${many(oldDecisions.length, "decision has", "decisions have")} waited more than ${STALE_DECISION_DAYS} days for a yes or no.`
+        : "",
+      oldTasks.length
+        ? `${many(oldTasks.length, "task has", "tasks have")} been on todo for more than ${STALE_TASK_DAYS} days.`
+        : "",
+      "Every assistant reads an open item as still wanted.",
+    ].filter(Boolean).join(" "),
     "No decision or task has been left open for long.",
     "Accept or supersede each decision; start, finish or delete each task.",
     oldest.map((n) => `${createdDay(n)}: ${clip(n.title, 90)} (${n.path})`));
@@ -941,7 +950,7 @@ export function doctor(notes, paths, today) {
     byFolder.set(top, (byFolder.get(top) || 0) + 1);
   }
   add("headers", "Headers", "warn", bare.length,
-    `${countText(bare.length)} notes have no header (title, type, tags), so they cannot be listed by kind or status.`,
+    `${many(bare.length, "note has", "notes have")} no header (title, type, tags) and cannot be listed by kind or status.`,
     "Every note has a header.",
     "Add a header to the notes still in use; move old logs into a folder named _archive, which doctor skips.",
     [...byFolder.entries()]
@@ -950,7 +959,7 @@ export function doctor(notes, paths, today) {
 
   const empty = live.filter((n) => noHeader(n) && !n.body.trim()).map((n) => n.path).sort(byText);
   add("empty", "Empty notes", "warn", empty.length,
-    `${countText(empty.length)} notes are empty files.`,
+    `${many(empty.length, "note is an empty file", "notes are empty files")}.`,
     "No note is an empty file.",
     "Delete them, or write what they were for.", empty);
 
@@ -962,7 +971,7 @@ export function doctor(notes, paths, today) {
   }
   const doubles = [...titled.keys()].filter((key) => titled.get(key).length > 1).sort(byText);
   add("doubles", "One home per fact", "warn", doubles.length,
-    `${countText(doubles.length)} titles are used by more than one note of the same kind, so a fact has two homes.`,
+    `${many(doubles.length, "title is", "titles are")} used by more than one note of the same kind, so a fact has two homes.`,
     "No two notes of a kind share a title.",
     "Merge them into one note and link to it from where the other was.",
     doubles.map((key) => `${key}: ${[...titled.get(key)].sort(byText).join(", ")}`));
@@ -979,8 +988,8 @@ export function doctor(notes, paths, today) {
     )
     .sort((a, b) => byText(b.meta.ended, a.meta.ended) || byText(b.path, a.path));
   add("unchecked", "Checks", "warn", unchecked.length,
-    `${countText(unchecked.length)} sessions of the last ${UNCHECKED_DAYS} days ended as shipped with no ` +
-      "check in their log: nothing says what was run to know the work is right.",
+    `${many(unchecked.length, "session", "sessions")} of the last ${UNCHECKED_DAYS} days ended as shipped ` +
+      "with no check in the log: nothing says what was run to know the work is right.",
     `Every session shipped in the last ${UNCHECKED_DAYS} days names its check.`,
     'End a session with what was run and what it said: cairn vibe end --result shipped --check "pass: 71 tests".',
     unchecked.map((n) => `${clip(n.title, 90)} (${n.path})`));
