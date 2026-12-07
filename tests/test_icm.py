@@ -165,22 +165,6 @@ class BriefTests(unittest.TestCase):
         for heading in ("## Up next", "## Decisions in force", "## Open questions (proposed decisions)"):
             self.assertIn(heading, pack)
 
-    def test_the_rules_are_the_last_to_be_shortened(self):
-        files = big_brain()
-        for number in range(80):  # rules short enough that all 80 fit beside shortened lists
-            files[f"decisions/{number + 1:04d}-rule.md"] = note("decision", f"Rule {number:03d}", "accepted", "2026-10-01")
-        pack = core.context_pack(notes_of(files), "big", TODAY)
-        self.assertLessEqual(len(pack), core.CONTEXT_BUDGET)
-        rules = pack.split("## Decisions in force")[1].split("## Open questions")[0]
-        self.assertEqual(rules.count("- **Rule"), 80)  # every decision in force is there
-        self.assertNotIn("more, older than these", rules)
-        self.assertIn("more, older than these: `cairn list --type task`", pack)  # the tasks gave way instead
-        # With no room for them either, the rules are counted like the rest: the size holds.
-        tight = core.context_pack(notes_of(files), "big", TODAY, budget=700)
-        self.assertLessEqual(len(tight), 700)
-        self.assertIn("- 300 in all: `cairn list --type task`", tight)  # the tasks went first, down to a count
-        self.assertIn("- and 79 more, older than these: `cairn list --type decision`", tight)
-
     def test_a_small_brain_is_printed_in_full(self):
         files = {
             "tasks/ship.md": note("task", "Ship v1", "todo", "2026-12-01", "Cut the release.\n", tags=["release"]),

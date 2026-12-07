@@ -788,18 +788,16 @@ export function contextPack(notes, project, today, budget = CONTEXT_BUDGET) {
       : `- ${rest} in all: \`cairn list --type ${type}\``;
     return [...newest.map((n) => bullet(n, true)), more];
   };
-  // The last field: is this list the rules? Decisions in force bind everyone who works here, so when the
-  // brief has to shrink they are the last to go: every other list is shortened first.
   const sections = [
-    ["Doing now", "task", pick("task", ["doing"]), false],
-    ["Up next", "task", pick("task", ["todo"]), false],
-    ["Decisions in force", "decision", pick("decision", ["accepted"]), true],
-    ["Open questions (proposed decisions)", "decision", pick("decision", ["proposed"]), false],
-    ["Ideas being explored", "idea", pick("idea", ["exploring", "ready"]), false],
+    ["Doing now", "task", pick("task", ["doing"])],
+    ["Up next", "task", pick("task", ["todo"])],
+    ["Decisions in force", "decision", pick("decision", ["accepted"])],
+    ["Open questions (proposed decisions)", "decision", pick("decision", ["proposed"])],
+    ["Ideas being explored", "idea", pick("idea", ["exploring", "ready"])],
   ];
   const count = (type) => notes.filter((n) => n.type === type).length;
   const lately = recentLog(notes, today);
-  const build = (shown, rules) => {
+  const build = (shown) => {
     const out = [
       `# ${project}: project context`,
       "",
@@ -809,9 +807,9 @@ export function contextPack(notes, project, today, budget = CONTEXT_BUDGET) {
         `${count("note")} notes · ${count("journal")} journal pages`,
       "",
     ];
-    for (const [heading, type, items, binding] of sections) {
+    for (const [heading, type, items] of sections) {
       out.push(`## ${heading}`, "");
-      if (items.length) out.push(...listed(items, type, binding ? rules : shown));
+      if (items.length) out.push(...listed(items, type, shown));
       else out.push("_Nothing yet._");
       out.push("");
     }
@@ -832,23 +830,14 @@ export function contextPack(notes, project, today, budget = CONTEXT_BUDGET) {
     return out.join("\n") + "\n";
   };
   let shown = Math.max(...sections.map(([, , items]) => items.length));
-  let rules = shown;
-  let text = build(shown, rules);
+  let text = build(shown);
   if (charCount(text) > budget) {
     shown = CONTEXT_SHOWN;
-    text = build(shown, rules);
+    text = build(shown);
   }
   while (charCount(text) > budget && shown) {
     shown = Math.floor(shown / 2);
-    text = build(shown, rules);
-  }
-  if (charCount(text) > budget) {
-    rules = CONTEXT_SHOWN;
-    text = build(shown, rules);
-  }
-  while (charCount(text) > budget && rules) {
-    rules = Math.floor(rules / 2);
-    text = build(shown, rules);
+    text = build(shown);
   }
   return text;
 }
@@ -997,8 +986,8 @@ export function doctor(notes, paths, today, shown = DOCTOR_ITEMS) {
   add("headers", "Headers", "warn", bare.length,
     `${many(bare.length, "note has", "notes have")} no header (title, type, tags) and cannot be listed by kind or status.`,
     "Every note has a header.",
-    "Start each with a header of five lines: ---, title: The title, type: note, tags: [one, two], ---. " +
-      "A folder of old logs can move into a folder named _archive, which doctor skips.",
+    "Put a header at the top of each: three lines between --- marks (title, type, tags). A folder of old " +
+      "logs can move into a folder named _archive, which doctor skips.",
     [...byFolder.entries()]
       .sort((a, b) => b[1] - a[1] || byText(a[0], b[0]))
       .map(([top, count]) => `${top} ${countText(count)}`));
