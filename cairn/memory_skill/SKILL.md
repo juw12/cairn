@@ -55,6 +55,9 @@ preference, a lesson or a handoff that another chat or device will need. Say wha
 - Search first. Add to a note that already covers it instead of making a second one.
 {{WRITE_RULES}}
 - Facts only. No passwords, keys, tokens or bank details: `remember.py` refuses text that looks like one.
+- A code that only links one of the user's own bots to a chat (what is typed after `/link`, and its one-tap
+  `t.me` start link) is a fact: save it as a note when you make one, so another chat or computer finds it.
+  Bot tokens, webhook secrets, passwords, keys, sign-in codes, two-factor codes and pairing codes stay out.
 - After each save the script prints a check: the file on this computer, and whether the brain's copy on its
   git remote is up to date. Report a failed check; do not call it saved.
 
