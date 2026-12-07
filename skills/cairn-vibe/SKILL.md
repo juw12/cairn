@@ -17,6 +17,7 @@ cairn vibe log "asked for a theme toggle" --kind prompt # what the user asked
 cairn vibe log --progress 40 "wiring the toggle"        # a step, with how far along the work is (0-100)
 cairn vibe check -- python -m pytest                    # runs the command and logs pass or fail with its summary line
 cairn vibe end --result shipped "toggle works"          # closes it and records commits and lines changed since the start
+cairn vibe end --result shipped --check "pass: 71 tests" "toggle works"   # the same, and logs what was run to know the work is right (or "fail: 2 tests")
 ```
 
 1. **Start** once per goal. Use the goal in the user's words. `--agent` is who is coding (`opencode`, `claude`, `cursor`, ...). `--task ship-v1` links an existing task.

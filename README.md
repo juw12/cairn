@@ -206,6 +206,7 @@ cairn vibe log --progress 40 "wiring the toggle"     # how far along it is: driv
 cairn vibe skill /refine "6.5 -> 8.7"              # skill runs: /refine, /council, /ambitious-founder, /precedent...
 cairn vibe check -- python -m pytest               # runs your tests, logs pass/fail with the summary line
 cairn vibe end --result shipped "toggle works"     # records commits and +/- lines since the start
+cairn vibe end --result shipped --check "pass: 71 tests" "toggle works"   # and what was run to know it is right
 cairn feedback "toggle is hard to find on mobile" --rating 3 --from @alice
 cairn vibe status                                  # the same stats in the terminal
 ```

@@ -36,7 +36,8 @@ class ProgressFlagTests(unittest.TestCase):
             self.assertEqual(self.run_cli(root, "init"), 0)
             self.assertEqual(self.run_cli(root, "vibe", "start", "add dark mode"), 0)
             self.assertEqual(self.run_cli(root, "vibe", "log", "--progress", "40", "wiring the UI"), 0)
-            sessions = list((Path(root) / "brain" / "sessions").glob("*.md"))
+            # CONTEXT.md is the folder's contract (cairn init writes it), not a session.
+            sessions = [p for p in (Path(root) / "brain" / "sessions").glob("*.md") if p.name != "CONTEXT.md"]
             self.assertEqual(len(sessions), 1)
             self.assertIn("note: [40%] wiring the UI", sessions[0].read_text(encoding="utf-8"))
 
