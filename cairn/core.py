@@ -867,6 +867,9 @@ STALE_DECISION_DAYS = 30
 STALE_TASK_DAYS = 60
 UNCHECKED_DAYS = 7
 _NUMBERED_RE = re.compile(r"^((?:[a-z]+-)?)(\d{3,})-")
+# `[[2e6]]`, `[[1e6/1e7]]`: double brackets around a number or a formula, which no note is named after.
+_NOT_A_NAME_RE = re.compile(r"^[0-9eE\s.,/+*^=<>()%-]+$")
+NOT_A_LINK = " (a number or a formula, not a link: put it in backticks)"
 
 
 def _days_before(today: str, days: int) -> str:
@@ -926,7 +929,7 @@ def doctor(notes: list[dict], paths: list[str], today: str, shown: int = DOCTOR_
             name = target.lower() if target.lower().endswith(".md") else target.lower() + ".md"
             if name in have or _join_path(folder.lower(), name) in have:
                 continue
-            broken.append(f"{note['path']}: [[{target}]]")
+            broken.append(f"{note['path']}: [[{target}]]{NOT_A_LINK if _NOT_A_NAME_RE.match(target) else ''}")
 
     numbered: dict[str, list[dict]] = {}
     highest: dict[str, int] = {}
@@ -976,7 +979,8 @@ def doctor(notes: list[dict], paths: list[str], today: str, shown: int = DOCTOR_
     add("links", "Links", "warn", len(broken),
         f"{_many(len(broken), 'link points', 'links point')} at a note that is not there.",
         "Every link between notes leads to a note.",
-        "Write the note, or change the link to the note that was meant.", broken)
+        "Write the note the link names, or change the link to the note that was meant. One marked as a number "
+        "is not a link: put it in backticks and it is left alone.", broken)
 
     decision_day = _days_before(today, STALE_DECISION_DAYS)
     task_day = _days_before(today, STALE_TASK_DAYS)
