@@ -859,7 +859,6 @@ export function contextPack(notes, project, today, budget = CONTEXT_BUDGET) {
 // (no entry file, a brief too big to load, a number that names two decisions); `warn` is decay.
 export const DOCTOR_TOKENS = 8000;
 export const DOCTOR_ITEMS = 5;
-export const SHELF_NOTES = 20; // a folder with this many notes is a shelf: it says what it holds
 export const STALE_DECISION_DAYS = 30;
 export const STALE_TASK_DAYS = 60;
 export const UNCHECKED_DAYS = 7;
@@ -899,7 +898,7 @@ export function doctor(notes, paths, today, shown = DOCTOR_ITEMS) {
   const tokens = Math.ceil(charCount(contextPack(notes, "brain", today)) / 4);
   add("brief", "Brief", "fail", tokens > DOCTOR_TOKENS ? 1 : 0,
     `The brief is about ${countText(tokens)} tokens; one step should load no more than ${countText(DOCTOR_TOKENS)}.`,
-    `The brief is about ${countText(tokens)} tokens, under the ${countText(DOCTOR_TOKENS)} that one step of work should load.`,
+    `The brief is about ${countText(tokens)} tokens, under the ${countText(DOCTOR_TOKENS)} one step should load.`,
     "Decide the open decisions and finish or delete old tasks: the brief lists them.", []);
 
   const index = linkIndex(notes);
@@ -951,28 +950,15 @@ export function doctor(notes, paths, today, shown = DOCTOR_ITEMS) {
     "Rename the newer file to the free number shown, and change the links that lead to it.",
     renames);
 
-  const held = new Map();
-  for (const note of live) {
-    if (!note.path.includes("/")) continue;
-    const top = note.path.split("/")[0];
-    held.set(top, (held.get(top) || 0) + 1);
-  }
-  const own = Object.values(FOLDERS);
-  const folders = own.filter((folder) => held.get(folder) && !have.has(`${folder}/context.md`));
-  const shelves = [...held.keys()]
-    .filter((folder) => !own.includes(folder) && held.get(folder) >= SHELF_NOTES && !have.has(`${folder.toLowerCase()}/context.md`))
-    .sort(byText);
-  add("contracts", "Folder contracts", "warn", folders.length + shelves.length,
-    many(folders.length + shelves.length, "folder has no CONTEXT.md that says what goes in it",
+  const folders = Object.values(FOLDERS).filter(
+    (folder) => notes.some((n) => n.path.startsWith(folder + "/")) && !have.has(`${folder}/context.md`),
+  );
+  add("contracts", "Folder contracts", "warn", folders.length,
+    many(folders.length, "folder has no CONTEXT.md that says what goes in it",
       "folders have no CONTEXT.md that says what goes in them") +
       ", how a note there is made and how it is checked.",
     "Every folder of notes says what goes in it.",
-    "cairn doctor --fix writes the ones marked (--fix). Write the others by hand, in the shape of " +
-      "tasks/CONTEXT.md: one job, inputs, process, outputs, one check.",
-    [
-      ...folders.map((folder) => `${folder}/ (--fix)`),
-      ...shelves.map((folder) => `${folder}/ (${countText(held.get(folder))} notes)`),
-    ]);
+    "cairn doctor --fix writes them.", folders.map((folder) => folder + "/"));
 
   add("links", "Links", "warn", broken.length,
     `${many(broken.length, "link points", "links point")} at a note that is not there.`,
@@ -1021,7 +1007,7 @@ export function doctor(notes, paths, today, shown = DOCTOR_ITEMS) {
   add("empty", "Empty notes", "warn", empty.length,
     `${many(empty.length, "note is an empty file", "notes are empty files")}.`,
     "No note is an empty file.",
-    "Delete them: an empty file says nothing, and git keeps what was there.", empty);
+    "Delete them, or write what they were for.", empty);
 
   const titled = new Map();
   for (const note of live) {
@@ -1033,12 +1019,8 @@ export function doctor(notes, paths, today, shown = DOCTOR_ITEMS) {
   add("doubles", "One home per fact", "warn", doubles.length,
     `${many(doubles.length, "title is", "titles are")} used by more than one note of the same kind, so a fact has two homes.`,
     "No two notes of a kind share a title.",
-    "Keep the one more links lead to, move into it what only the other says, and delete the other.",
-    doubles.map(
-      (key) =>
-        `${key}: ` +
-        [...titled.get(key)].sort(byText).map((path) => `${path} (${many(linked.get(path) || 0, "link", "links")})`).join(", "),
-    ));
+    "Merge them into one note and link to it from where the other was.",
+    doubles.map((key) => `${key}: ${[...titled.get(key)].sort(byText).join(", ")}`));
 
   const since = daysBefore(today, UNCHECKED_DAYS);
   const unchecked = live
@@ -1055,8 +1037,7 @@ export function doctor(notes, paths, today, shown = DOCTOR_ITEMS) {
     `${many(unchecked.length, "session", "sessions")} of the last ${UNCHECKED_DAYS} days ended as shipped ` +
       "with no check in the log: nothing says what was run to know the work is right.",
     `Every session shipped in the last ${UNCHECKED_DAYS} days names its check.`,
-    "From now on end a session with what was run and what it said: cairn vibe end --result shipped --check " +
-      `"pass: 71 tests". Nothing to do for these: they leave the list after ${UNCHECKED_DAYS} days.`,
+    'End a session with what was run and what it said: cairn vibe end --result shipped --check "pass: 71 tests".',
     unchecked.map((n) => `${clip(n.title, 90)} (${n.path})`));
 
   const states = checks.map((check) => check.state);

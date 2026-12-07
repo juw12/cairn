@@ -747,7 +747,7 @@ files, and `cairn doctor` checks that the way a new assistant would walk it:
 
 ```bash
 cairn doctor            # eleven checks; exit 1 when something is in an assistant's way
-cairn doctor --all      # every place of a finding, not the first 30 (--json gives them all too)
+cairn doctor --all      # every place of a finding, not the first five (--json gives them all too)
 cairn doctor --fix      # first write what Cairn can write: AGENTS.md and a CONTEXT.md per folder of notes
 ```
 
@@ -756,15 +756,14 @@ cairn doctor --fix      # first write what Cairn can write: AGENTS.md and a CONT
 | Entry file | `AGENTS.md` at the top says where things are (the file most AI apps read first; `--pointers` adds a one-line `CLAUDE.md` and `GEMINI.md`) |
 | Brief | `CONTEXT.md` is under 8,000 tokens. A list that is too long shows its newest notes by title and counts the rest; the decisions in force are the last list to be shortened |
 | Decision numbers | no number names two decisions. Where one does, it says which file keeps the number, the free number for the other and how many links lead to it |
-| Folder contracts | Cairn's own folders, and any other folder with 20 or more notes, have a `CONTEXT.md`: what goes in it, how a note there is made, how it is checked |
+| Folder contracts | each folder of notes has a `CONTEXT.md`: what goes in it, how a note there is made, how it is checked |
 | Links | every `[[link]]` leads to a note |
 | Old open items | no decision on proposed for more than 30 days, no task on todo for more than 60 |
 | Headers, empty notes, one home per fact | notes without a header, empty files, two notes of a kind with one title |
 | Checks | a session that ended as shipped names what was run: `cairn vibe end --result shipped --check "pass: 71 tests"` |
 | Contracts | every contract names its inputs, process, outputs and one check, and its inputs are there |
 
-Every finding says how to fix it and names the places it was found: up to 30 each, every one with `--all`.
-Without `--fix` the command only reads; with it, it writes those two kinds of file and never changes a note.
+Every finding says how to fix it and names the first five places it was found; `--all` names every one.
 The Today page has the same check as a **Brain health** block (it runs when you ask), and assistants can ask
 through MCP (`doctor`) or the memory skill (`recall.py doctor`). A folder named `_archive` is skipped.
 

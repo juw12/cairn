@@ -106,11 +106,9 @@ class DoctorTests(unittest.TestCase):
         ])
         self.assertEqual(self.checks["headers"]["items"], ["notes/ 1"])
         self.assertEqual(self.checks["empty"]["items"], ["notes/empty.md"])
-        self.assertEqual(self.checks["doubles"]["items"],
-                         ["note: how-sync-works: notes/a.md (0 links), notes/b.md (0 links)"])
+        self.assertEqual(self.checks["doubles"]["items"], ["note: how-sync-works: notes/a.md, notes/b.md"])
         self.assertEqual(self.checks["unchecked"]["items"], ["Unchecked work (sessions/2026-12-06-unchecked.md)"])
-        self.assertEqual(self.checks["contracts"]["items"],
-                         ["tasks/ (--fix)", "decisions/ (--fix)", "notes/ (--fix)", "journal/ (--fix)", "sessions/ (--fix)"])
+        self.assertEqual(self.checks["contracts"]["items"], ["tasks/", "decisions/", "notes/", "journal/", "sessions/"])
         for check in self.report["checks"]:
             self.assertEqual(bool(check["fix"]), check["state"] != "pass", check["id"])
             self.assertTrue(check["detail"])
@@ -121,18 +119,6 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(self.checks["stale"]["detail"],
                          "1 decision has waited more than 30 days for a yes or no. 1 task has been on todo for more "
                          "than 60 days. Every assistant reads an open item as still wanted.")
-
-    def test_a_folder_of_twenty_notes_is_asked_for_its_contract(self):
-        files = {"AGENTS.md": "# Where\n"}
-        files.update({f"Update Log/{number:02d}.md": note("note", f"Log {number}") for number in range(20)})
-        files.update({f"Lingua/{number}.md": note("note", f"Lingua {number}") for number in range(3)})
-        notes = [n for n in notes_of(files) if not core.is_catalog(n)]
-        contracts = next(c for c in core.doctor(notes, list(files), TODAY)["checks"] if c["id"] == "contracts")
-        self.assertEqual((contracts["state"], contracts["items"]), ("warn", ["Update Log/ (20 notes)"]))
-        files["Update Log/CONTEXT.md"] = icm.contract_text("Update Log: what shipped", "one note per release.", ["x"], ["y"], ["z"], "c")
-        notes = [n for n in notes_of(files) if not core.is_catalog(n)]
-        contracts = next(c for c in core.doctor(notes, list(files), TODAY)["checks"] if c["id"] == "contracts")
-        self.assertEqual(contracts["state"], "pass")
 
     def test_a_long_list_shows_five_and_counts_the_rest(self):
         files = {f"tasks/t{number}.md": note("task", f"T{number}", "todo", "2026-12-01", "[[nowhere]]\n") for number in range(8)}
@@ -305,14 +291,13 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("doctor", "--strict")[0], 1)
         report = json.loads(self.run_cli("doctor", "--json")[1])
         self.assertEqual((report["failed"], report["warned"]), (0, 1))
-        self.write({f"tasks/n{number:02d}.md": note("task", f"N{number}", "todo", body="[[nowhere]]\n") for number in range(33)})
+        self.write({f"notes/n{number}.md": note("note", f"N{number}", body="[[nowhere]]\n") for number in range(7)})
         _, short = self.run_cli("doctor")
         _, full = self.run_cli("doctor", "--all")
-        self.assertIn("and 3 more: cairn doctor --all", short)
-        self.assertNotIn("tasks/n32.md", short)
-        self.assertIn("tasks/n32.md: [[nowhere]]", full)
+        self.assertIn("and 2 more: cairn doctor --all", short)
+        self.assertNotIn("notes/n6.md", short)
+        self.assertIn("notes/n6.md: [[nowhere]]", full)
         self.assertNotIn("more: cairn doctor --all", full)
-        self.assertIn("cairn doctor only reads.", short)
 
     def test_a_pipeline_says_where_it_stands_from_its_files(self):
         self.run_cli("init")

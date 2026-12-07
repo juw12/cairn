@@ -140,7 +140,7 @@ def agents_text(brain: Brain) -> str:
         GENERATED,
         "",
         "This folder is a Cairn brain: plain Markdown notes with a small header (title, type, status, tags),",
-        "linked with [[file name]]. This file only says where things are. What the notes say is in the notes.",
+        "linked with [[file name]]. This file only says where things are. It holds no content.",
         "",
         "## Start here",
         "",

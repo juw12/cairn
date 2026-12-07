@@ -165,7 +165,7 @@ def cmd_doctor(brain: Brain, args) -> int:
             print(f"  {line}")
         print(f"Wrote {len(written)} file(s)." if written else "Nothing to write: the entry file and the contracts are there.")
         print()
-    report = icm.report(brain, _today(), shown=0 if args.all or args.json else core.DOCTOR_LISTED)
+    report = icm.report(brain, _today(), shown=0 if args.all or args.json else core.DOCTOR_ITEMS)
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
@@ -1222,7 +1222,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor_parser.add_argument("--fix", action="store_true", help="first write what Cairn can write: AGENTS.md and a CONTEXT.md in each folder of notes (a file that exists is left alone)")
     doctor_parser.add_argument("--pointers", action="store_true", help="with --fix: also CLAUDE.md and GEMINI.md, one line each that points at AGENTS.md")
-    doctor_parser.add_argument("--all", action="store_true", help="list every place of a finding, not the first 30")
+    doctor_parser.add_argument("--all", action="store_true", help="list every place of a finding, not the first five")
     doctor_parser.add_argument("--strict", action="store_true", help="exit 1 on anything to tidy as well")
     doctor_parser.add_argument("--json", action="store_true", help="print the report as JSON, with every place of a finding")
     index_parser = sub.add_parser("index", help="write FOLDER/_index.md: how many notes, by status and month, and the newest by name")
