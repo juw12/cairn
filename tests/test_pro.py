@@ -265,6 +265,20 @@ class SponsorScriptTests(unittest.TestCase):
         self.assertEqual(monthly, ["month-8", "month-9"])
         self.assertEqual(yearly, [("once-60", dt.date(2026, 12, 1)), ("stackup", dt.date(2026, 11, 30))])
 
+    def test_every_sponsorship_is_counted_for_the_note(self):
+        answer = self.answer(
+            active=[("month-8", 8, False), ("coffee", 3, False), ("once-60", 60, True)],
+            one_time=[("once-60", 60, "2026-12-01"), ("thanks", 5, "2026-12-02")],
+        )
+        self.assertEqual(
+            pro_sponsors.counted(answer),
+            {"monthly_sponsors": 2, "usd_a_month": 11, "one_time_payments": 2, "one_time_usd": 65},
+        )
+        self.assertEqual(
+            pro_sponsors.counted(self.answer()),
+            {"monthly_sponsors": 0, "usd_a_month": 0, "one_time_payments": 0, "one_time_usd": 0},
+        )
+
     def test_a_monthly_sponsor_is_listed_forty_days_ahead_and_topped_up_about_weekly(self):
         first = pro_sponsors.merged({}, ["octocat"], [], self.TODAY)
         self.assertEqual(first, {pro.key_hash("octocat"): "2027-01-17"})

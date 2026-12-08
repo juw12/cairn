@@ -7,6 +7,7 @@ must be signed in as the sponsored account, and writes the list on GitHub when i
     python scripts/pro_sponsors.py                         # read the sponsorships, write the list
     python scripts/pro_sponsors.py --dry-run               # say what would change, write nothing
     python scripts/pro_sponsors.py --give NAME --days 366  # put a name or a key on the list by hand
+    python scripts/pro_sponsors.py --note FILE             # also write the count of sponsors to FILE (JSON)
 
 A monthly sponsor is listed for 40 days ahead, topped up while the sponsorship runs, so the list
 changes about once a week per sponsor and a sponsorship that ends runs out by itself. A one-time
@@ -39,6 +40,7 @@ query($login: String!) {
     sponsorshipsAsMaintainer(first: 100, includePrivate: true, activeOnly: true) {
       nodes {
         isOneTimePayment
+        isActive
         tier { monthlyPriceInDollars isOneTime }
         sponsorEntity { ... on User { login } ... on Organization { login } }
       }
@@ -86,6 +88,22 @@ def sponsors(answer: dict) -> tuple[list, list]:
     return monthly, yearly
 
 
+def counted(answer: dict) -> dict:
+    """All sponsorships, of any tier, as three numbers. These are promises on GitHub, not money in the bank yet."""
+    user = answer["data"]["user"]
+    monthly = [
+        (node.get("tier") or {}).get("monthlyPriceInDollars") or 0
+        for node in user["sponsorshipsAsMaintainer"]["nodes"]
+        if not node.get("isOneTimePayment") and not (node.get("tier") or {}).get("isOneTime")
+    ]
+    one_time = [
+        (node.get("sponsorsTier") or {}).get("monthlyPriceInDollars") or 0
+        for node in user["sponsorsActivities"]["nodes"]
+        if (node.get("sponsorsTier") or {}).get("isOneTime")
+    ]
+    return {"monthly_sponsors": len(monthly), "usd_a_month": sum(monthly), "one_time_payments": len(one_time), "one_time_usd": sum(one_time)}
+
+
 def merged(keys: dict, monthly: list, yearly: list, today: dt.date) -> dict:
     """The list as it should be today: ended entries off, monthly sponsors topped up, one-time payments a year."""
     out = {digest: day for digest, day in keys.items() if str(day) >= today.isoformat()}
@@ -106,11 +124,16 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="say what would change, write nothing")
     parser.add_argument("--give", metavar="NAME", help="put this GitHub name or key on the list by hand")
     parser.add_argument("--days", type=int, default=YEAR_DAYS, help="with --give: how many days it is good for")
+    parser.add_argument("--note", metavar="FILE", help="also write the count of all sponsors to this file, as JSON")
     args = parser.parse_args(argv)
     today = dt.datetime.now(dt.timezone.utc).date()
 
     answer = json.loads(gh(["api", "graphql", "-f", "query=" + QUERY, "-f", "login=" + ACCOUNT]))
     monthly, yearly = sponsors(answer)
+    if args.note:
+        note = dict(counted(answer), at=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
+        with open(args.note, "w", encoding="utf-8") as handle:
+            json.dump(note, handle, indent=2)
     stored = json.loads(gh(["api", f"repos/{REPO}/contents/{LIST_PATH}"]))
     listing = json.loads(base64.b64decode(stored["content"]).decode("utf-8"))
     before = listing.get("keys") or {}
