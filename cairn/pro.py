@@ -1,12 +1,21 @@
 """Cairn Pro: the paid part of Cairn is the Autopilot. Everything else stays free.
 
-The first goal on a computer is free. After that the Autopilot takes new goals only with a licence
-key, which comes with the Cairn Pro subscription on Polar. Goals already handed over keep running.
+The first goal on a computer is free. After that the Autopilot takes new goals only with Cairn Pro,
+which is a sponsorship on GitHub Sponsors (USD 8 a month, or USD 60 once for a year). The key is the
+GitHub name that pays. Goals already handed over keep running.
 
-The key is checked with Polar's public licence endpoint, so the app holds no secret. A good answer
-is kept for 14 days (a laptop away from the network keeps working) and asked again about once a
-day. Only the key and Polar's yes or no are kept, in ~/.cairn/pro.json; nothing about the buyer.
-The source is open, so this is a fair-play check, not copy protection. Standard library only.
+The key is looked up in a public list, docs/pro-keys.json, which scripts/pro_sponsors.py writes from
+the sponsorships about once an hour while the maker's computer is on. The list holds a SHA-256 per
+key and the day it ends, no names, and it is downloaded whole, so the key never leaves this
+computer. Someone who guesses a sponsor's GitHub name can test the guess against the list. A key
+the list does not hold is asked about on Polar, where Cairn Pro was sold first (no sale was made
+there; the path stays for the day that account opens).
+
+A good answer is kept for 14 days (a laptop away from the network keeps working) and asked again
+about once a day. A name that is not on the list yet is kept too and asked about once an hour, so
+Pro turns on by itself after a new sponsorship is listed. Only the key and the yes or no are kept,
+in ~/.cairn/pro.json; nothing else about the buyer. The source is open, so this is a fair-play
+check, not copy protection. Standard library only.
 
 The maker's own computers use an owner key: it turns Cairn Pro on without Polar and without an end.
 Only its SHA-256 is in this file; the key itself is on those computers, in ~/.cairn/pro.json.
@@ -28,7 +37,10 @@ from pathlib import Path
 from . import precedent
 
 ORGANIZATION_ID = "72517102-9db8-45d9-b955-eaacf4bca119"
-CHECKOUT_URL = "https://buy.polar.sh/polar_cl_Lolm6R62rsxDP4DcmBvM9Uv3rPklvmS7p7ZlD4V2Uwf"
+# The two Cairn Pro tiers on GitHub Sponsors: USD 8 a month, and USD 60 once for a year.
+CHECKOUT_URL = "https://github.com/sponsors/juw12/sponsorships?tier_id=693431"
+CHECKOUT_YEAR_URL = "https://github.com/sponsors/juw12/sponsorships?tier_id=693432"
+KEYS_URL = "https://juw12.github.io/cairn/pro-keys.json"
 VALIDATE_URL = "https://api.polar.sh/v1/customer-portal/license-keys/validate"
 PRICE = "USD 8 a month or USD 60 a year"
 RECHECK_SECONDS = 24 * 3600
@@ -42,7 +54,13 @@ BLOCKED = (
     + PRICE
     + "): "
     + CHECKOUT_URL
-    + " Then paste the key on the Autopilot page, or run: cairn pro activate <key>"
+    + " (a month) or "
+    + CHECKOUT_YEAR_URL
+    + " (a year). Then type your GitHub name on the Autopilot page, or run: cairn pro activate <your GitHub name>"
+)
+NOT_LISTED = (
+    "This name is not on the Cairn Pro list. A new sponsorship shows up within a day: the name is "
+    "kept on this computer and Cairn Pro turns on by itself once it is listed."
 )
 
 LOCK = threading.RLock()
@@ -53,7 +71,7 @@ class ProError(ValueError):
 
 
 class Unreachable(ProError):
-    """Polar gave no answer; nothing is known about the key."""
+    """The list or Polar gave no answer; nothing is known about the key."""
 
 
 def path() -> Path:
@@ -77,7 +95,7 @@ def _write(data: dict) -> None:
 
 
 def _past(stamp: str, now: float) -> bool:
-    """True when an ISO time from Polar (`expires_at`) is behind us. No time means no end."""
+    """True when an ISO time (`expires_at`) is behind us. No time means no end."""
     if not stamp:
         return False
     try:
@@ -87,6 +105,12 @@ def _past(stamp: str, now: float) -> bool:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=dt.timezone.utc)
     return moment.timestamp() <= now
+
+
+def key_hash(key: str) -> str:
+    """How a key is named in docs/pro-keys.json. A GitHub name counts the same in any case, with or without @."""
+    name = "".join(str(key or "").split()).lstrip("@").lower()
+    return hashlib.sha256(("cairn-pro:" + name).encode("utf-8")).hexdigest()
 
 
 def is_owner_key(key: str) -> bool:
@@ -136,6 +160,47 @@ def ask_polar(key: str, timeout: float = 10) -> dict:
     raise Unreachable(f"Couldn't reach Polar to check the key ({problem}). Try again when you are online.")
 
 
+def ask_list(key: str, timeout: float = 10) -> dict:
+    """What the public list says about a key, in the shape of `ask_polar`. The key itself is not sent.
+
+    Only a page that is the list counts. Anything else (a proxy's error page, a timeout) says
+    nothing about the key and raises Unreachable.
+    """
+    request = urllib.request.Request(KEYS_URL)
+    request.add_header("User-Agent", "cairn-pro")
+    problem = "no route"
+    for opener in _routes():
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                answer = json.loads(response.read().decode("utf-8", "replace"))
+            if isinstance(answer, dict) and isinstance(answer.get("keys"), dict):
+                until = answer["keys"].get(key_hash(key))
+                if not until:
+                    return {"granted": False, "expires_at": ""}
+                return {"granted": True, "expires_at": f"{until}T23:59:59+00:00"}
+            problem = "a page that is not the list"
+        except (OSError, ValueError) as error:  # this route is down, or the page was not JSON
+            problem = str(error)
+    raise Unreachable(f"Couldn't reach the Cairn Pro list ({problem}). Try again when you are online.")
+
+
+def ask(key: str) -> dict:
+    """The list first, then Polar. A no counts only when both answered, or the list did and Polar is not there."""
+    listed = None
+    try:
+        listed = ask_list(key)
+    except Unreachable:
+        pass
+    if listed and listed["granted"]:
+        return listed
+    try:
+        return ask_polar(key)
+    except Unreachable:
+        if listed is None:
+            raise
+        return listed
+
+
 def is_active(now: float | None = None) -> bool:
     now = time.time() if now is None else now
     data = _read()
@@ -147,7 +212,7 @@ def is_active(now: float | None = None) -> bool:
 
 
 def refresh(now: float | None = None, force: bool = False) -> None:
-    """Ask Polar again when the last answer is a day old. Network trouble changes nothing."""
+    """Ask again when the last answer is a day old. Network trouble changes nothing."""
     now = time.time() if now is None else now
     with LOCK:
         data = _read()
@@ -159,9 +224,12 @@ def refresh(now: float | None = None, force: bool = False) -> None:
         data["tried_at"] = now
         _write(data)
         try:
-            answer = ask_polar(data["key"])
+            answer = ask(data["key"])
         except Unreachable:
             return
+        if not answer["granted"] and data.get("waiting"):
+            return  # still not listed: asked again in an hour
+        data.pop("waiting", None)
         data.update(granted=answer["granted"], expires_at=answer["expires_at"], checked_at=now)
         _write(data)
 
@@ -193,28 +261,34 @@ def activate(key: str, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     key = "".join(str(key or "").split())
     if not key or len(key) > 200:
-        raise ProError("Paste the licence key from your Cairn Pro e-mail.")
+        raise ProError("Type the GitHub name you sponsor with, or paste your key.")
     if is_owner_key(key):
         with LOCK:
             data = _read()
             data.update(key=key, granted=True, expires_at="", checked_at=now, tried_at=now)
             _write(data)
         return status(now)
-    answer = ask_polar(key)
+    answer = ask(key)
     if not answer["granted"] or _past(answer["expires_at"], now):
-        raise ProError("Polar doesn't know this key, or its subscription has ended.")
+        with LOCK:
+            if not is_active(now):  # a key that works is not swapped for one that does not
+                data = _read()
+                data.update(key=key, granted=False, expires_at="", checked_at=0, tried_at=now, waiting=True)
+                _write(data)
+        raise ProError(NOT_LISTED)
     with LOCK:
         data = _read()
+        data.pop("waiting", None)
         data.update(key=key, granted=True, expires_at=answer["expires_at"], checked_at=now, tried_at=now)
         _write(data)
     return status(now)
 
 
 def remove() -> dict:
-    """Take the key off this computer. The subscription itself is managed on Polar."""
+    """Take the key off this computer. The sponsorship itself is managed on GitHub."""
     with LOCK:
         data = _read()
-        for name in ("key", "granted", "expires_at", "checked_at", "tried_at"):
+        for name in ("key", "granted", "expires_at", "checked_at", "tried_at", "waiting"):
             data.pop(name, None)
         _write(data)
     return status()
@@ -233,4 +307,6 @@ def status(now: float | None = None) -> dict:
         "checked": dt.datetime.fromtimestamp(checked).strftime("%Y-%m-%d") if checked else "",
         "price": PRICE,
         "checkout": CHECKOUT_URL,
+        "checkout_year": CHECKOUT_YEAR_URL,
+        "waiting": bool(data.get("waiting")) and not is_active(now),
     }

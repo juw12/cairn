@@ -168,7 +168,7 @@ export async function saveSettings(form) {
   toast("Settings saved.");
 }
 
-// Cairn Pro: the first goal is free, later ones need a licence key (cairn/pro.py checks it with Polar).
+// Cairn Pro: the first goal is free, later ones need a key: the GitHub name that sponsors (cairn/pro.py looks it up).
 export async function activatePro(form) {
   const key = form.elements.key.value.trim();
   if (!key) return;
@@ -177,7 +177,7 @@ export async function activatePro(form) {
 }
 
 export async function removePro() {
-  const sure = await ask({ title: "Remove the key from this computer?", text: "New goals stop here until a key is entered again. Your subscription is not cancelled; that is done on Polar.", confirm: "Remove", noInput: true, danger: true });
+  const sure = await ask({ title: "Remove the key from this computer?", text: "New goals stop here until a key is entered again. Your sponsorship is not cancelled; that is done on GitHub.", confirm: "Remove", noInput: true, danger: true });
   if (!sure) return;
   await act("pro-remove");
   toast("Key removed from this computer.");
@@ -417,11 +417,19 @@ function proOffer(pro) {
   const lead = pro.trial_left
     ? "Your first goal is free. After that, new goals need Cairn Pro"
     : "<strong>Your free goal is used.</strong> New goals need Cairn Pro";
+  const year = pro.checkout_year
+    ? `<a class="btn sm" href="${esc(pro.checkout_year)}" target="_blank" rel="noopener">Pay for a year</a>`
+    : "";
+  const how = pro.waiting
+    ? `The name ${esc(pro.key)} is kept here and is not on the list yet. A new sponsorship shows up within a day, and Cairn Pro then turns on by itself.`
+    : "Pay on GitHub Sponsors, then type the GitHub name you paid with. It turns on within a day.";
   return `<div class="ap-pro">
     <p class="muted small">${lead} (${esc(pro.price)}). Goals already handed over keep running, and the rest of Cairn stays free.</p>
+    <p class="muted small">${how}</p>
     <form id="ap-pro-form" class="vibe-log-form">
       <a class="btn sm${pro.trial_left ? "" : " primary"}" href="${esc(pro.checkout)}" target="_blank" rel="noopener">Get Cairn Pro</a>
-      <input class="input" name="key" id="ap-pro-key" placeholder="Have a key? Paste it here" aria-label="Cairn Pro licence key" autocomplete="off" spellcheck="false">
+      ${year}
+      <input class="input" name="key" id="ap-pro-key" placeholder="Your GitHub name, or a key" aria-label="GitHub name or Cairn Pro key" autocomplete="off" spellcheck="false">
       <button class="btn sm" type="submit">${icon("check", "sm")} Activate</button>
     </form>
   </div>`;
