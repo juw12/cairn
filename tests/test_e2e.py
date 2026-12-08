@@ -2674,7 +2674,7 @@ class EndToEndTests(unittest.TestCase):
         page.evaluate("""() => {
           const s = window.cairn.state;
           const plain = s.store.autopilot;
-          window.proState = { active: false, trial_left: false, key: "", checked: "", price: "USD 8 a month or USD 60 a year", checkout: "https://buy.polar.sh/test" };
+          window.proState = { active: false, trial_left: false, key: "", checked: "", price: "USD 8 a month or USD 60 a year", checkout: "https://github.com/sponsors/test-month", checkout_year: "https://github.com/sponsors/test-year", waiting: false };
           window.proCalls = [];
           s.store.autopilot = async () => ({ ...(await plain()), pro: window.proState });
           s.store.autopilotAction = async (action, body) => {
@@ -2688,7 +2688,11 @@ class EndToEndTests(unittest.TestCase):
         page.wait_for_selector("#ap-pro-form")
         self.assertIn("Your free goal is used", page.inner_text(".ap-pro"))
         self.assertIn("USD 8 a month", page.inner_text(".ap-pro"))
-        self.assertEqual(page.get_attribute(".ap-pro a.btn", "href"), "https://buy.polar.sh/test")
+        self.assertEqual(
+            page.eval_on_selector_all(".ap-pro a.btn", "links => links.map((link) => link.getAttribute('href'))"),
+            ["https://github.com/sponsors/test-month", "https://github.com/sponsors/test-year"],
+        )
+        self.assertIn("type the GitHub name you paid with", page.inner_text(".ap-pro"))
         page.fill("#ap-pro-key", "CAIRN-TEST-4321")
         page.click('#ap-pro-form button[type="submit"]')
         page.wait_for_function("() => !document.querySelector('#ap-pro-form')")

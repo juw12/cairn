@@ -1363,7 +1363,7 @@ def build_parser() -> argparse.ArgumentParser:
     autopilot_parser.add_argument("--workdir", default="", help="add: where the agent works (default: a new folder per goal)")
     pro_parser = sub.add_parser(
         "pro",
-        help="Cairn Pro: the licence key that lets the autopilot take more than the one free goal",
+        help="Cairn Pro: the key (your GitHub name as a sponsor) that lets the autopilot take more than the one free goal",
         description="status | activate KEY | remove",
     )
     pro_parser.add_argument("action", nargs="?", default="status", choices=["status", "activate", "remove"])
@@ -1550,7 +1550,7 @@ def cmd_pro(brain: Brain, args) -> int:
             pro.activate(args.key)
         elif args.action == "remove":
             pro.remove()
-            print("Key removed from this computer. The subscription itself is managed on Polar.")
+            print("Key removed from this computer. The sponsorship itself is managed on GitHub.")
     except pro.ProError as error:
         print(error, file=sys.stderr)
         return 1
@@ -1558,9 +1558,14 @@ def cmd_pro(brain: Brain, args) -> int:
     if state["active"]:
         print(f"Cairn Pro is on (key {state['key']}, checked {state['checked']}). The autopilot takes any number of goals.")
     elif state["trial_left"]:
-        print(f"Cairn Pro is off. Your first autopilot goal is free; after that: {state['price']}.\n{state['checkout']}")
+        print(f"Cairn Pro is off. Your first autopilot goal is free; after that: {state['price']}.\n{state['checkout']}\n{state['checkout_year']}")
     else:
-        print(f"Cairn Pro is off and the free goal is used. {state['price']}:\n{state['checkout']}\nThen: cairn pro activate <key>")
+        print(
+            f"Cairn Pro is off and the free goal is used. {state['price']}:\n{state['checkout']}\n{state['checkout_year']}\n"
+            "Then: cairn pro activate <your GitHub name>"
+        )
+    if state["waiting"]:
+        print(f"The name {state['key']} is kept here and is not on the list yet. A new sponsorship shows up within a day.")
     return 0
 
 

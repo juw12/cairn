@@ -524,10 +524,14 @@ itself still never calls a model: it starts the agent CLI you already use, with 
 until you turn it on, and its state and logs live in `~/.cairn/autopilot` (`CAIRN_HOME` moves both).
 
 **Cairn Pro.** Cairn is free; the Autopilot is the one paid part. The first goal on a computer is free. After that,
-new goals need a [Cairn Pro](https://buy.polar.sh/polar_cl_Lolm6R62rsxDP4DcmBvM9Uv3rPklvmS7p7ZlD4V2Uwf) licence key
-(USD 8 a month or USD 60 a year): paste it on the Autopilot page or run `cairn pro activate <key>`. Goals already
-handed over keep running. The key is checked with Polar about once a day and keeps working for 14 days away from the
-network; only the key and Polar's yes or no are kept, in `~/.cairn/pro.json`.
+new goals need Cairn Pro, a sponsorship on GitHub Sponsors:
+[USD 8 a month](https://github.com/sponsors/juw12/sponsorships?tier_id=693431) or
+[USD 60 once for a year](https://github.com/sponsors/juw12/sponsorships?tier_id=693432). Then type the GitHub name
+you paid with on the Autopilot page, or run `cairn pro activate <your GitHub name>`. It turns on within a day: the
+name is kept and looked up about once an hour until it is listed. Goals already handed over keep running. The name
+is looked up in a public list of hashes ([docs/pro-keys.json](docs/pro-keys.json), no names in it) about once a day
+and keeps working for 14 days away from the network; only the name and the yes or no are kept, in
+`~/.cairn/pro.json`.
 
 Moving from the standalone precedent skill or Precedent Agent app:
 `cairn precedent init --import-skill <skill folder> --queue-file <Queue.md> --agent-app <app folder>` (safe to re-run).

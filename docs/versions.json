@@ -2,6 +2,17 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 127,
+      "date": "2026-12-08",
+      "title": "Cairn Pro can be bought: a sponsorship on GitHub, and your GitHub name is the key",
+      "changes": [
+        "Cairn Pro is now a sponsorship on GitHub Sponsors: USD 8 a month, or USD 60 once for a year. The Autopilot page has a button for each. After paying, type the GitHub name you paid with in the Cairn Pro box, or run cairn pro activate NAME. Why: the checkout on Polar never opened, so until today nobody could buy it (#134)",
+        "It turns on within a day. A name that is not listed yet is kept on this computer and looked up about once an hour, so Cairn Pro turns on by itself; the page and cairn pro status say that it is waiting. A key that works is not replaced by a name that does not (#134)",
+        "The name is looked up in a public list, docs/pro-keys.json, which holds a SHA-256 and an end day for each key and no names. The list is downloaded whole, so a GitHub name is never sent anywhere. scripts/pro_sponsors.py writes the list from the sponsorships: a monthly sponsor is listed 40 days ahead and topped up while the sponsorship runs, a one-time payment is listed for a year, and an ended entry is taken off (#134)",
+        "What it does not do: the list is written from the maker's computer about once an hour while it is on, not the moment you pay. Someone who guesses a sponsor's GitHub name can use it as a key; as before this is a fair-play check, not copy protection. A key that is not on the list and is too long to be a GitHub name is still asked about on Polar (#134)"
+      ]
+    },
+    {
       "build": 126,
       "date": "2026-12-07",
       "title": "cairn doctor: is the brain in order for an assistant that starts with no memory",
