@@ -7,11 +7,16 @@ The key is checked with Polar's public licence endpoint, so the app holds no sec
 is kept for 14 days (a laptop away from the network keeps working) and asked again about once a
 day. Only the key and Polar's yes or no are kept, in ~/.cairn/pro.json; nothing about the buyer.
 The source is open, so this is a fair-play check, not copy protection. Standard library only.
+
+The maker's own computers use an owner key: it turns Cairn Pro on without Polar and without an end.
+Only its SHA-256 is in this file; the key itself is on those computers, in ~/.cairn/pro.json.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import hmac
 import json
 import os
 import threading
@@ -30,6 +35,8 @@ RECHECK_SECONDS = 24 * 3600
 # After a check that got no answer, the next goal does not wait on the network again for an hour.
 RETRY_SECONDS = 3600
 GRACE_SECONDS = 14 * 24 * 3600
+# Added 8 Dec 2026: the Polar account is parked, and the maker's own Autopilot was locked out with it.
+OWNER_KEY_SHA256 = "ebd6a31e707b9cfdf09ef6ccf132b914101ca088a20d7800b707866d63db5317"
 BLOCKED = (
     "Your free goal is used. New goals need Cairn Pro ("
     + PRICE
@@ -82,6 +89,12 @@ def _past(stamp: str, now: float) -> bool:
     return moment.timestamp() <= now
 
 
+def is_owner_key(key: str) -> bool:
+    """True for the maker's key. It is never asked about on Polar and has no end."""
+    digest = hashlib.sha256(str(key or "").encode("utf-8")).hexdigest()
+    return hmac.compare_digest(digest, OWNER_KEY_SHA256)
+
+
 def _routes() -> list:
     """The office proxy first when one is set (same as the widget and the relay), then straight out."""
     from . import widget
@@ -126,6 +139,8 @@ def ask_polar(key: str, timeout: float = 10) -> dict:
 def is_active(now: float | None = None) -> bool:
     now = time.time() if now is None else now
     data = _read()
+    if is_owner_key(data.get("key")):
+        return True
     if not data.get("key") or not data.get("granted"):
         return False
     return now - float(data.get("checked_at", 0)) < GRACE_SECONDS and not _past(data.get("expires_at", ""), now)
@@ -136,7 +151,7 @@ def refresh(now: float | None = None, force: bool = False) -> None:
     now = time.time() if now is None else now
     with LOCK:
         data = _read()
-        if not data.get("key"):
+        if not data.get("key") or is_owner_key(data["key"]):
             return
         due = now - float(data.get("checked_at", 0)) >= RECHECK_SECONDS and now - float(data.get("tried_at", 0)) >= RETRY_SECONDS
         if not (force or due):
@@ -179,6 +194,12 @@ def activate(key: str, now: float | None = None) -> dict:
     key = "".join(str(key or "").split())
     if not key or len(key) > 200:
         raise ProError("Paste the licence key from your Cairn Pro e-mail.")
+    if is_owner_key(key):
+        with LOCK:
+            data = _read()
+            data.update(key=key, granted=True, expires_at="", checked_at=now, tried_at=now)
+            _write(data)
+        return status(now)
     answer = ask_polar(key)
     if not answer["granted"] or _past(answer["expires_at"], now):
         raise ProError("Polar doesn't know this key, or its subscription has ended.")
