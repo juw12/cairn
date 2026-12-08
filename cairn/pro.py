@@ -8,8 +8,8 @@ The key is looked up in a public list, docs/pro-keys.json, which scripts/pro_spo
 the sponsorships about once an hour while the maker's computer is on. The list holds a SHA-256 per
 key and the day it ends, no names, and it is downloaded whole, so the key never leaves this
 computer. Someone who guesses a sponsor's GitHub name can test the guess against the list. A key
-the list does not hold is asked about on Polar, where Cairn Pro was sold first (no sale was made
-there; the path stays for the day that account opens).
+that is not on the list and is too long to be a GitHub name is asked about on Polar, where Cairn
+Pro was sold first (no sale was made there; the path stays for the day that account opens).
 
 A good answer is kept for 14 days (a laptop away from the network keeps working) and asked again
 about once a day. A name that is not on the list yet is kept too and asked about once an hour, so
@@ -41,6 +41,8 @@ ORGANIZATION_ID = "72517102-9db8-45d9-b955-eaacf4bca119"
 CHECKOUT_URL = "https://github.com/sponsors/juw12/sponsorships?tier_id=693431"
 CHECKOUT_YEAR_URL = "https://github.com/sponsors/juw12/sponsorships?tier_id=693432"
 KEYS_URL = "https://juw12.github.io/cairn/pro-keys.json"
+# GitHub's limit for a user name. A Polar licence key is longer (a prefix and a UUID).
+GITHUB_NAME_MAX = 39
 VALIDATE_URL = "https://api.polar.sh/v1/customer-portal/license-keys/validate"
 PRICE = "USD 8 a month or USD 60 a year"
 RECHECK_SECONDS = 24 * 3600
@@ -185,13 +187,19 @@ def ask_list(key: str, timeout: float = 10) -> dict:
 
 
 def ask(key: str) -> dict:
-    """The list first, then Polar. A no counts only when both answered, or the list did and Polar is not there."""
+    """The list first. Only a key too long to be a GitHub name is then asked about on Polar.
+
+    So a GitHub name is never sent anywhere. For a long key a no counts when both answered, or when
+    the list did and Polar is not there.
+    """
+    is_name = len(key) <= GITHUB_NAME_MAX
     listed = None
     try:
         listed = ask_list(key)
     except Unreachable:
-        pass
-    if listed and listed["granted"]:
+        if is_name:
+            raise
+    if listed and (listed["granted"] or is_name):
         return listed
     try:
         return ask_polar(key)

@@ -200,12 +200,25 @@ class SponsorListTests(ProTestCase):
         self.assertFalse(pro.allowed(T0 + 25 * HOUR))
         self.assertFalse(pro.is_active(T0 + 25 * HOUR))
 
-    def test_the_list_says_no_and_polar_is_not_there(self):
+    def test_a_github_name_is_never_sent_to_polar(self):
+        with self.assertRaises(pro.ProError):
+            pro.activate("a" * pro.GITHUB_NAME_MAX, now=T0)
+        pro.refresh(T0 + 2 * HOUR)
+        self.assertEqual(self.polar.asked, [])
+        self.assertGreaterEqual(self.polar.list_asked, 2)
+
+    def test_the_list_says_no_to_a_long_key_and_polar_is_not_there(self):
         with mock.patch.object(pro, "ask_polar", side_effect=pro.Unreachable("down")):
             with self.assertRaises(pro.ProError) as refused:
-                pro.activate("octocat", now=T0)
+                pro.activate("CAIRN-" + "0" * 40, now=T0)
         self.assertNotIsInstance(refused.exception, pro.Unreachable)
         self.assertTrue(pro.status(T0)["waiting"])
+
+    def test_with_no_list_a_name_is_not_called_bad(self):
+        self.polar.broken = True
+        with self.assertRaises(pro.Unreachable):
+            pro.activate("octocat", now=T0)
+        self.assertFalse(pro.status(T0)["waiting"])
 
     def test_an_error_page_in_place_of_the_list_says_nothing_about_the_key(self):
         self.polar.broken = True
@@ -312,8 +325,9 @@ class LicenceTests(ProTestCase):
             pro.activate("")
 
     def test_a_key_of_another_state_or_already_ended_is_refused(self):
-        self.polar.keys = {"CAIRN-REVOKED": {"status": "revoked"}, "CAIRN-ENDED": {"expires_at": "2020-01-01T00:00:00Z"}}
-        for key in ("CAIRN-REVOKED", "CAIRN-ENDED"):
+        revoked, ended = "CAIRN-REVOKED-" + "0" * 30, "CAIRN-ENDED-" + "0" * 30
+        self.polar.keys = {revoked: {"status": "revoked"}, ended: {"expires_at": "2020-01-01T00:00:00Z"}}
+        for key in (revoked, ended):
             with self.subTest(key=key), self.assertRaises(pro.ProError):
                 pro.activate(key)
         self.assertFalse(pro.status()["active"])
