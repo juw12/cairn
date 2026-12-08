@@ -103,6 +103,7 @@ Run. Nobody is at the computer. Do what it asks.
 """
 MIN_GAP_SECONDS = 10 * 60  # a changed status is handed over at most this often
 HEARTBEAT_SECONDS = 30 * 60  # an unchanged one is repeated this often: the Worker calls a computer quiet after 75 minutes
+SYNC_FAILS_SAID = 3  # failed sync passes in a row before the report says so (the app's own notice: the same)
 BRAIN_AHEAD_SECONDS = 30 * 60  # commits that wait this long for a push are worth a look; a sync in between is not
 LOAD_NOTE_SECONDS = 20 * 60  # the watcher's own reading of this computer is used while it is this fresh
 TITLE_CHARS = 60
@@ -296,12 +297,14 @@ def app_facts(hooks=None) -> dict:
 
     config = hooks.config if hooks is not None else desktop.Config()
     phone = hooks.phone.status() if hooks is not None and hooks.phone is not None else None
+    fails = getattr(hooks, "sync_failures", 0)  # only the running app counts its passes
     return {
         "version": __version__,
         "build": (hooks.loaded_head if hooks is not None else desktop.app_head()) or "",
         "running": True if hooks is not None else not desktop.port_free(desktop.PORT),
         "update": hooks.pending_update() if hooks is not None else "",
         "autoSync": bool(config.get("autoSync", True)),
+        "syncFailures": fails if isinstance(fails, int) else 0,
         "vibeWatch": bool(config.get("vibeWatch", True)),
         "phoneAccess": bool(config.get("phoneAccess", False)),
         "phones": len(phone["devices"]) if phone else None,
@@ -318,6 +321,10 @@ def _brain_facts(brain, problems: list[str], state: dict, now: dt.datetime) -> d
         return {"ok": None, "text": "not a git repo, so nothing is backed up"}
     if not status["remote"]:
         return {"ok": None, "text": "no GitHub remote, so it stays on this computer"}
+    if status.get("open"):
+        # HEAD is on no branch then, so ahead and behind read 0: it would be said to be in sync.
+        problems.append(f"a sync that was cut off left the brain in the middle of a {status['open']}")
+        return {"ok": False, "text": f"in the middle of a {status['open']} that a cut-off sync left open"}
     waiting = len(status["changes"])
     if not status["ahead"]:
         state.pop("ahead_since", None)
@@ -524,8 +531,12 @@ def facts(brain, app: dict | None = None, now: dt.datetime | None = None, load="
     }
     if tired:
         found["limit"] = {"state": "over", "why": _short(tired, 120)}
+    fails = _whole(app.get("syncFailures")) or 0
     if not app.get("autoSync", True):
         found["sync"] = "switched off in Settings"
+    elif fails >= SYNC_FAILS_SAID:
+        found["sync"] = f"failed {fails} passes in a row"
+        problems.append(f"the brain has not synced for {fails} passes in a row")
     if app_state != "closed":  # phone access is the app's: with the app closed there is nothing to say
         if app.get("phoneAccess"):
             phones = app.get("phones")

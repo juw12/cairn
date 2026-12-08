@@ -3,16 +3,18 @@
 import hashlib
 import http.client
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from cairn import core, desktop, handoff, livesync, publish
-from cairn.brain import Brain, SyncError, clone_repo, repo_folder_name
+from cairn.brain import LEFT_OPEN_SECONDS, Brain, SyncError, clone_repo, repo_folder_name
 from cairn.cli import build_parser
 from cairn.server import make_server
 
@@ -115,6 +117,92 @@ class SyncTests(unittest.TestCase):
         self.assertFalse((self.repos.phone / ".git" / "rebase-merge").exists(), "no half-finished rebase left behind")
         self.assertIn("phone version", (self.repos.phone / "brain" / "notes" / "shared.md").read_text(encoding="utf-8"))
         self.assertIn("phone version", git(self.repos.phone, "show", "HEAD:brain/notes/shared.md"))
+
+    def two_devices_with_work_on_both(self):
+        """The laptop has sent a note the phone does not have yet; the phone holds a commit of its own."""
+        laptop = Brain(self.repos.laptop)
+        laptop.init()
+        laptop.write("notes/shared.md", note("Shared", "original"))
+        laptop.write("notes/old.md", note("Old"))
+        laptop.git_sync()
+        phone = Brain(self.repos.phone)
+        phone.git_sync()
+        laptop.write("notes/from-laptop.md", note("From the laptop"))
+        laptop.git_sync()
+        phone.write("notes/from-phone.md", note("From the phone"))
+        git(self.repos.phone, "add", "-A")
+        git(self.repos.phone, "commit", "-qm", "phone")
+        git(self.repos.phone, "fetch", "-q")
+        return laptop, phone
+
+    def make_old(self, marker):
+        """As if it was left there by a pass that was cut off a while ago."""
+        long_ago = time.time() - LEFT_OPEN_SECONDS - 5
+        os.utime(marker, (long_ago, long_ago))
+
+    def test_a_rebase_left_open_by_a_cut_off_sync_heals_by_itself(self):
+        # ASUS, 2 Dec 2026: a cut-off pull left the brain in the middle of a rebase; nothing was fetched
+        # or pushed for 14 hours and 15 handoffs waited.
+        laptop, phone = self.two_devices_with_work_on_both()
+        stopped = subprocess.run(["git", "-C", str(self.repos.phone), "rebase", "--exec", "exit 1", "@{u}"],
+                                 capture_output=True, text=True)
+        self.assertNotEqual(stopped.returncode, 0)
+        marker = self.repos.phone / ".git" / "rebase-merge"
+        self.assertTrue(marker.is_dir())
+        self.assertEqual(phone.left_open(), "rebase")
+        self.assertEqual(phone.git_status()["open"], "rebase")
+
+        # One that began a moment ago may be another sync at work: this pass waits and touches nothing.
+        with self.assertRaises(SyncError) as caught:
+            phone.git_sync()
+        self.assertIn("under way", str(caught.exception))
+        self.assertTrue(marker.is_dir())
+
+        # Written while it stood open: a note changed, a note added, a note removed. Closing the rebase
+        # resets the files, so these would be gone if they were not put back.
+        notes = self.repos.phone / "brain" / "notes"
+        (notes / "shared.md").write_text(note("Shared", "changed while it stood open"), encoding="utf-8")
+        (notes / "new.md").write_text(note("New", "added while it stood open"), encoding="utf-8")
+        (notes / "old.md").unlink()
+
+        self.make_old(marker)
+        result = phone.git_sync()
+        self.assertEqual(result["healed"], "rebase")
+        self.assertFalse(marker.exists())
+        self.assertEqual(git(self.repos.phone, "symbolic-ref", "--short", "HEAD"), "main")
+        self.assertTrue(result["pulled"] and result["pushed"], "it went on to fetch and push")
+        status = phone.git_status()
+        self.assertEqual((status["open"], status["ahead"], status["behind"], status["changes"]), ("", 0, 0, []))
+        self.assertTrue((notes / "from-laptop.md").exists())
+        self.assertIn("changed while it stood open", (notes / "shared.md").read_text(encoding="utf-8"))
+
+        # The other device gets all of it: the phone's commit and what was written while it stood open.
+        laptop.git_sync()
+        there = self.repos.laptop / "brain" / "notes"
+        self.assertTrue((there / "from-phone.md").exists())
+        self.assertIn("changed while it stood open", (there / "shared.md").read_text(encoding="utf-8"))
+        self.assertIn("added while it stood open", (there / "new.md").read_text(encoding="utf-8"))
+        self.assertFalse((there / "old.md").exists())
+        self.assertEqual(phone.git_sync()["healed"], "", "nothing to close on a pass that finds none")
+
+    def test_a_merge_left_open_is_closed_too(self):
+        laptop, phone = self.two_devices_with_work_on_both()
+        subprocess.run(["git", "-C", str(self.repos.phone), "merge", "--no-commit", "--no-ff", "origin/main"],
+                       capture_output=True, text=True)
+        marker = self.repos.phone / ".git" / "MERGE_HEAD"
+        self.assertTrue(marker.is_file())
+        self.assertEqual(phone.git_status()["open"], "merge")
+        with self.assertRaises(SyncError):
+            phone.git_sync()
+        self.make_old(marker)
+        result = phone.git_sync()
+        self.assertEqual(result["healed"], "merge")
+        self.assertFalse(marker.exists())
+        status = phone.git_status()
+        self.assertEqual((status["open"], status["ahead"], status["behind"], status["changes"]), ("", 0, 0, []))
+        self.assertTrue((self.repos.phone / "brain" / "notes" / "from-laptop.md").exists())
+        laptop.git_sync()
+        self.assertTrue((self.repos.laptop / "brain" / "notes" / "from-phone.md").exists())
 
     def test_without_a_remote_sync_just_commits(self):
         folder = self.repos.tmp / "solo"
@@ -829,6 +917,19 @@ class SyncFailureNoticeTests(unittest.TestCase):
             self.assertEqual(app.sync_failures, 0)
             app.sync_once()
         self.assertEqual(app.tray.notify.call_count, 1, "one failure after a good pass is quiet again")
+
+    def test_the_count_goes_where_the_telegram_report_reads_it(self):
+        failure = desktop.SyncError("git timed out after 20 s")
+        ok = {"committed": None, "pulled": 0, "pushed": 0, "remote": True, "healed": "rebase"}
+        app = self.make_app([failure, failure, failure, ok])
+        app.hooks = mock.Mock(sync_failures=0)
+        with mock.patch.object(desktop, "log") as log:
+            for expected in (1, 2, 3):
+                app.sync_once()
+                self.assertEqual(app.hooks.sync_failures, expected)
+            app.sync_once()
+        self.assertEqual(app.hooks.sync_failures, 0)
+        self.assertIn("closed a rebase", " ".join(str(call.args[0]) for call in log.call_args_list))
 
     def test_a_manual_sync_that_fails_is_shown_at_once(self):
         app = self.make_app([desktop.SyncError("offline")])

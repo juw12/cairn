@@ -559,6 +559,7 @@ class DesktopHooks:
         self.request_restart = None  # set by the app: () -> None
         self.phone: PhoneAccess | None = None  # set by the app: the opt-in listener for paired phones
         self.keep_awake = KeepAwake()
+        self.sync_failures = 0  # set by the app: background sync passes that failed in a row
         self.loaded_head = app_head()  # the build whose Python code is running
         self.page_head = self.loaded_head  # the build whose web app the window has loaded
 
@@ -1100,9 +1101,12 @@ class DesktopApp:
             if not status["remote"]:
                 return  # nothing to sync with; commits stay a manual choice in the app
             result = brain.git_sync()
+            if result.get("healed"):
+                log(f"closed a {result['healed']} that an earlier, cut-off sync had left open")
             if getattr(self, "sync_failures", 0):
                 log(f"synced again after {self.sync_failures} failed pass(es)")
             self.sync_failures = 0
+            self.say_sync_failures()
             if result["pulled"] or result["committed"] or result["pushed"]:
                 log(f"synced: committed={result['committed']} pulled={result['pulled']} pushed={result['pushed']}")
                 self.reload_page()
@@ -1118,6 +1122,7 @@ class DesktopApp:
         so a brain that stopped syncing is never only a line in the log."""
         self.sync_failures = getattr(self, "sync_failures", 0) + 1
         count = self.sync_failures
+        self.say_sync_failures()
         if not manual and count < SYNC_FAILS_BEFORE_NOTICE:
             return
         title = "Cairn couldn't sync" if manual else f"Cairn has not synced for {count} passes in a row"
@@ -1127,6 +1132,13 @@ class DesktopApp:
             self.tray.notify(error, title)
         except Exception:
             pass
+
+    def say_sync_failures(self) -> None:
+        """The count goes where the Telegram report reads it (telegram.app_facts), so a brain that
+        stopped syncing is said on the phone too, not only on this screen."""
+        hooks = getattr(self, "hooks", None)
+        if hooks is not None:
+            hooks.sync_failures = getattr(self, "sync_failures", 0)
 
     def sync_loop(self):
         wait = SYNC_FIRST_SECONDS
