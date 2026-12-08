@@ -170,6 +170,21 @@ class StatusTest(unittest.TestCase):
             self.assertEqual(self.facts(state=state)["brain"], {"ok": True, "text": "in sync with GitHub"})
         self.assertNotIn("ahead_since", state)
 
+    def test_a_brain_that_stopped_syncing_is_said(self):
+        # A rebase that a cut-off sync left open: HEAD is on no branch, so ahead and behind both read 0.
+        stuck = {"available": True, "branch": "1a2b3c4", "changes": [], "remote": True, "ahead": 0, "behind": 0, "open": "rebase"}
+        with mock.patch.object(Brain, "git_status", return_value=stuck):
+            found = self.facts()
+        self.assertEqual(found["brain"], {"ok": False, "text": "in the middle of a rebase that a cut-off sync left open"})
+        self.assertIn("a sync that was cut off left the brain in the middle of a rebase", found["problems"])
+        # Three failed passes in a row, as the app's own notice counts them; fewer are not said.
+        self.assertNotIn("sync", self.facts(syncFailures=2))
+        failing = self.facts(syncFailures=3)
+        self.assertEqual(failing["sync"], "failed 3 passes in a row")
+        self.assertIn("the brain has not synced for 3 passes in a row", failing["problems"])
+        self.assertIn("the brain has not synced for 3 passes in a row", telegram.text_of(failing))
+        self.assertEqual(self.facts(syncFailures=5, autoSync=False)["sync"], "switched off in Settings")
+
     def test_github_minutes_come_from_the_watcher_note(self):
         self.write("github-usage/2026-11.md", "---\ntitle: GitHub Actions 2026-11\ntype: note\ngh_used: \"1830\"\n"
                    "gh_limit: \"2000\"\ngh_pct: \"92\"\ngh_level: critical\ngh_resets: 2026-12-01\n---\n")

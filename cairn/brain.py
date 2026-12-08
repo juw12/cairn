@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import threading
+import time
 
 from . import core
 
@@ -36,6 +38,9 @@ MAX_TODOS = 500
 # Files the app reads and writes: Markdown notes, and Obsidian canvases (JSON Canvas, jsoncanvas.org).
 TEXT_SUFFIXES = (".md", ".canvas")
 LOCAL_WRITE_TIMEOUT = 120  # add/commit of a big vault on a machine with busy antivirus
+# A rebase or merge older than this was left by a pass that was cut off, not by one under way now. Longer
+# than the longest local step, so the sync of another process (a handoff leaving, the CLI) is never closed.
+LEFT_OPEN_SECONDS = 2 * LOCAL_WRITE_TIMEOUT + 60
 NETWORK_TIMEOUT = 180  # one clone, or a fetch/push that may wait for a GitHub sign-in window
 ROUTE_TIMEOUT = 75  # one fetch/push attempt over one network route before trying the next
 # No console window flashing up for every git call when Cairn runs as a windowed app on Windows.
@@ -368,6 +373,7 @@ class Brain:
             "remote": self._remote_name() is not None,
             "ahead": ahead,
             "behind": behind,
+            "open": self.left_open(),
         }
 
     def _remote_name(self) -> str | None:
@@ -527,6 +533,106 @@ class Brain:
                 raise SyncError(lines[-1] if lines else f"The sync command ended with code {done.returncode}.")
             return lines[-1] if lines else "synced"
 
+    def _left_open(self) -> tuple[str, Path | None]:
+        """('rebase' | 'merge', what git keeps while it is under way) when the repo stands in the middle
+        of one, else ('', None)."""
+        try:
+            found = self._git("rev-parse", "--absolute-git-dir")
+        except (subprocess.TimeoutExpired, OSError):
+            return "", None
+        if found.returncode != 0 or not found.stdout.strip():
+            return "", None
+        git_dir = Path(found.stdout.strip())
+        for name in ("rebase-merge", "rebase-apply"):
+            if (git_dir / name).is_dir():
+                return "rebase", git_dir / name
+        if (git_dir / "MERGE_HEAD").is_file():
+            return "merge", git_dir / "MERGE_HEAD"
+        return "", None
+
+    def left_open(self) -> str:
+        """'rebase' or 'merge' when the repo stands in the middle of one, '' when it does not."""
+        return self._left_open()[0]
+
+    def _close_left_open(self) -> str:
+        """A pull that was cut off (the computer slept, the process was ended) leaves the repo in the
+        middle of a rebase: HEAD is on no branch, so every later pass stopped at once and nothing was
+        fetched or pushed until someone looked (ASUS, 2 Dec 2026: 14 hours, 15 handoffs waited). A pass
+        that finds one closes it first, which puts the repo back as it was before that pull, with the
+        local commits kept, and with what was written into the files since then put back on top.
+        Returns what was closed ('rebase', 'merge' or '')."""
+        kind, marker = self._left_open()
+        if not kind:
+            return ""
+        try:
+            age = time.time() - marker.stat().st_mtime
+        except OSError:
+            return ""  # it ended between the two looks
+        if age < LEFT_OPEN_SECONDS:
+            raise SyncError(f"A {kind} is under way in this brain (another sync, {int(age)} s ago). "
+                            "This pass waits for it.")
+        kept = self._keep_edits(kind, marker)
+        try:
+            closed = self._git(kind, "--abort", timeout=LOCAL_WRITE_TIMEOUT)
+            if closed.returncode != 0 and kind == "rebase":
+                # What is left is too little to go back by: forget the rebase and stay where HEAD is.
+                closed = self._git("rebase", "--quit", timeout=LOCAL_WRITE_TIMEOUT)
+        finally:
+            self._put_edits_back(kept)
+        if closed.returncode != 0 or self.left_open():
+            last = ((closed.stderr or closed.stdout or "").strip().splitlines() or [""])[-1]
+            raise SyncError(f"An earlier sync left a {kind} open and it could not be closed: {last}")
+        return kind
+
+    def _keep_edits(self, kind: str, marker: Path) -> tuple[Path, Path | None, list]:
+        """Copies of the files that were written, added or removed since the rebase or merge stopped.
+        Closing it resets the files to the commit it started from, which would throw those edits away
+        (notes typed, sessions logged and handoffs written in the meantime). A file the rebase itself
+        left with both versions in it is not kept: both versions are in the commits."""
+        top = Path(self._git("rev-parse", "--show-toplevel").stdout.strip() or self.root)
+        there = None  # the files of the commit it goes back to; an untracked file is only at risk when it is one
+        if kind == "rebase":
+            try:
+                start = (marker / "orig-head").read_text(encoding="utf-8").strip()
+                listed = self._git("ls-tree", "-r", "--name-only", "-z", start, timeout=LOCAL_WRITE_TIMEOUT)
+                there = set(listed.stdout.split("\0")) if listed.returncode == 0 else None
+            except OSError:
+                there = None
+        status = self._git("status", "--porcelain", "-z", "--no-renames", "-uall", timeout=LOCAL_WRITE_TIMEOUT)
+        if status.returncode != 0:
+            raise SyncError("An earlier sync left a " + kind + " open, and what was written since could "
+                            "not be read, so it is left as it is.")
+        folder, edits = None, []
+        for entry in status.stdout.split("\0"):
+            code, path = entry[:2], entry[3:]
+            if not path or "U" in code or code in ("AA", "DD"):
+                continue
+            if code == "??" and (kind == "merge" or (there is not None and path not in there)):
+                continue  # closing it does not touch a file that neither side keeps
+            source = top / path
+            if source.is_file():
+                if folder is None:
+                    folder = Path(tempfile.mkdtemp(prefix="cairn-left-open-"))
+                copy = folder / str(len(edits))
+                shutil.copy2(source, copy)
+                edits.append((path, copy))
+            elif not source.exists():
+                edits.append((path, None))  # removed since
+        return top, folder, edits
+
+    def _put_edits_back(self, kept: tuple[Path, Path | None, list]) -> None:
+        top, folder, edits = kept
+        for path, copy in edits:
+            target = top / path
+            if copy is None:
+                if target.is_file():
+                    target.unlink()
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(copy, target)
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+
     def git_sync(self, message: str = "") -> dict:
         """Commit brain edits, pull others' edits, push. One sync at a time in this process."""
         with _SYNC_LOCK:
@@ -541,6 +647,7 @@ class Brain:
         """
         if not self.git_available():
             raise SyncError("This folder is not a git repository yet.")
+        healed = self._close_left_open()
         committed = None
         pending = self.git_status()["changes"]
         if pending:
@@ -549,7 +656,7 @@ class Brain:
             committed = self.git_commit(text)["commit"]
         remote = self._remote_name()
         if remote is None:
-            return {"committed": committed, "pulled": 0, "pushed": 0, "remote": False}
+            return {"committed": committed, "pulled": 0, "pushed": 0, "remote": False, "healed": healed}
         branch = self._git("symbolic-ref", "--short", "-q", "HEAD").stdout.strip()
         if not branch:
             raise SyncError("Not on a branch (detached HEAD); switch to a branch to sync.")
@@ -578,7 +685,7 @@ class Brain:
             if push.returncode != 0:
                 raise SyncError(_explain_git_failure(push, "push"))
             pushed = ahead
-        return {"committed": committed, "pulled": pulled, "pushed": pushed, "remote": True}
+        return {"committed": committed, "pulled": pulled, "pushed": pushed, "remote": True, "healed": healed}
 
 
 def _explain_git_failure(result: subprocess.CompletedProcess, step: str) -> str:
