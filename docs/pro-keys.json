@@ -1,4 +1,6 @@
 {
   "about": "Cairn Pro keys. Each entry is the SHA-256 of \"cairn-pro:\" + the key in lower case, and the last day it is good (UTC). Written by scripts/pro_sponsors.py from the Cairn Pro tiers on GitHub Sponsors. No names are kept here.",
-  "keys": {}
+  "keys": {
+    "83930fa3a56d4720df86bce2dc9898772ab6e0471b59b38adbc50b0e9c268a8a": "2027-12-09"
+  }
 }
