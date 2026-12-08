@@ -1,6 +1,7 @@
 """Cairn Pro: one free autopilot goal, then a Polar licence key. A small local server stands in for
 Polar, so nothing here touches the network and no file leaves the temp folder (CAIRN_HOME)."""
 
+import hashlib
 import http.client
 import http.server
 import json
@@ -77,6 +78,51 @@ class ProTestCase(unittest.TestCase):
         self.polar.shutdown()
         self.polar.server_close()
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+class OwnerKeyTests(ProTestCase):
+    """The maker's key: on without Polar, on for good. Only its SHA-256 is in the source."""
+
+    KEY = "CAIRN-OWNER-a-key-made-up-for-this-test"
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(pro, "OWNER_KEY_SHA256", hashlib.sha256(self.KEY.encode("utf-8")).hexdigest())
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_owner_key_turns_pro_on_without_asking_polar(self):
+        autopilot.new_goal("The free goal", str(self.tmp / "w"))
+        self.assertFalse(pro.allowed(T0))
+        state = pro.activate(f"  {self.KEY}\n", now=T0)
+        self.assertTrue(state["active"])
+        self.assertEqual(state["key"], f"...{self.KEY[-4:]}")
+        self.assertEqual(self.polar.asked, [])
+        autopilot.new_goal("A second goal", str(self.tmp / "w"))
+        autopilot.new_goal("A third goal", str(self.tmp / "w"))
+
+    def test_the_owner_key_has_no_end_and_is_never_checked_again(self):
+        pro.activate(self.KEY, now=T0)
+        self.polar.broken = True
+        later = T0 + 400 * DAY
+        pro.refresh(later, force=True)
+        self.assertTrue(pro.is_active(later))
+        self.assertTrue(pro.allowed(later))
+        self.assertEqual(self.polar.asked, [])
+
+    def test_another_key_still_goes_to_polar(self):
+        with self.assertRaises(pro.ProError):
+            pro.activate(self.KEY + "x", now=T0)
+        self.assertEqual(len(self.polar.asked), 1)
+        self.assertFalse(pro.is_active(T0))
+
+    def test_a_hand_written_granted_without_a_key_is_not_pro(self):
+        pro._write({"granted": True, "checked_at": T0})
+        self.assertFalse(pro.is_active(T0))
+
+    def test_the_source_holds_a_hash_and_no_key(self):
+        source = (ROOT / "cairn" / "pro.py").read_text(encoding="utf-8")
+        self.assertNotIn("CAIRN-OWNER-", source)
 
 
 class LicenceTests(ProTestCase):
