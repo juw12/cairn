@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -69,6 +70,25 @@ REPOS = [
     repo(".github", description="Default community files", size=10, pushed_at="2026-11-09T00:00:00Z"),
 ]
 
+def as_of_today(repos):
+    """The same repos with every date moved forward by the time passed since DAY.
+
+    The ranking counts days since a repo was made and last pushed. The pure tests pass DAY as "now";
+    the page tests cannot, the page asks the real clock. Without this the order on the page changes
+    by itself as the calendar moves away from DAY (rocket stops being new and recently pushed).
+    """
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    passed = datetime.now(timezone.utc) - datetime.strptime(DAY, stamp).replace(tzinfo=timezone.utc)
+    moved = []
+    for item in repos:
+        item = dict(item)
+        for key in ("created_at", "pushed_at"):
+            then = datetime.strptime(item[key], stamp).replace(tzinfo=timezone.utc)
+            item[key] = (then + passed).strftime(stamp)
+        moved.append(item)
+    return moved
+
+
 ROOTS = {
     "cairn": ["README.md", "tests", ".github", "pyproject.toml", "LICENSE"],
     "rocket": ["README.md", "index.html"],
@@ -90,7 +110,9 @@ class NotionAndProjectsTests(unittest.TestCase):
         cls.pw.stop()
         cls.server.shutdown()
 
-    def open(self, query="?demo=1", wait="#nav button", repos=REPOS):
+    def open(self, query="?demo=1", wait="#nav button", repos=None):
+        # The page reads the real clock, so the repos it is served are as old today as REPOS are on DAY.
+        repos = as_of_today(REPOS) if repos is None else repos
         context = self.browser.new_context(viewport={"width": 1440, "height": 900})
         install_github_mock(context)
         calls = []
