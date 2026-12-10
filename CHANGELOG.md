@@ -3,9 +3,13 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
-## Build 134 (2026-12-10): The Telegram status goes every minute, whatever a pass is busy with
+## Build 135 (2026-12-10): Build 134's note corrected: the status is checked every minute, sent at most every 10
 
-- The watcher that starts with the computer now hands the Telegram status over once a minute in a thread of its own, as the Cairn app does. Why: it handed it over after each pass, and on the ASUS one pass takes 10 to 15 minutes, so with the app closed the bot's figures were that old ([#141](https://github.com/juw12/cairn/pull/141))
+- Build 134 said the Telegram status goes every minute. It does not: the watcher checks every minute whether one is due, and a changed status is sent at most every 10 minutes (an unchanged one every 30). Measured on the ASUS with the app closed: sent at 15:22:03 and next at 15:33:01, 10 min 58 s apart. Before build 134 the 10 to 15 minutes of a pass came on top. The note of build 134 and the comments in the code now say this; nothing else changed ([#142](https://github.com/juw12/cairn/pull/142))
+
+## Build 134 (2026-12-10): The Telegram status no longer waits for a pass to finish
+
+- The watcher that starts with the computer now checks once a minute, in a thread of its own, whether the Telegram status is due, as the Cairn app does. A changed status is sent at most every 10 minutes, an unchanged one every 30. Why: it checked only after each pass, and on the ASUS one pass takes 10 to 15 minutes, so with the app closed the bot's figures could be that much older than the 10 minutes ([#141](https://github.com/juw12/cairn/pull/141))
 - What lowered the watcher's priority on the ASUS is found: CPU Eco Toggle, a tray tool there that puts hidden Python programs at below normal every 30 s so the apps in use get the processor first. Two test programs started at normal were both lowered 95 s later. The notes in the code that said "some 20 s" now say that. The 5-second check stays: it is what keeps the watcher running where such a tool is ([#141](https://github.com/juw12/cairn/pull/141))
 - The tests run once for a change, not three times: a pull request is tested once on Python 3.13 (it ran twice, for the branch and for the pull request, on two Pythons each), and main once on the newest Python. A newer push ends the run it replaces ([#141](https://github.com/juw12/cairn/pull/141))
 - What it does not do: one pass from a timer (--once, as the Mac runs it) still hands the status over after that pass. The daily report still goes once a day at the hour you set ([#141](https://github.com/juw12/cairn/pull/141))

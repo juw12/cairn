@@ -61,7 +61,7 @@ MACHINE_FOLDER = "machines"
 HISTORY_KEY = "opencode_history"  # watch state: computer -> when its whole OpenCode history was read
 ACTIVITY_FILE = "cairn-activity.json"  # this computer's use, day by day, between two writes of its note
 ACTIVITY_SECONDS = 60  # how often the computer is looked at, whatever a pass is busy with
-STATUS_SECONDS = 60  # how often the Telegram status is handed over, whatever a pass is busy with
+STATUS_SECONDS = 60  # how often the watcher checks whether the Telegram status is due, whatever a pass is busy with
 MACHINE_NOTE_MINUTES = 15  # an unchanged reading is written again after this long, so a reader can tell it is current
 MACHINE_NET_WAIT_SECONDS = 10  # how long a pass waits for the first look at the network
 MACHINE_MOVE_POINTS = 10  # CPU or memory moving this many points is worth a new note
@@ -842,10 +842,11 @@ def hand_status(brain: Brain) -> str:
 
 def status_loop(brain_of, stopping: threading.Event, owner: str, say=lambda line: None,
                 every: float = STATUS_SECONDS) -> None:
-    """Hand the Telegram status over once a minute until `stopping` is set, as the Cairn app does.
+    """Check once a minute whether the Telegram status is due, until `stopping` is set, as the Cairn
+    app does. Due is telegram.push's to say: a changed status at most every ten minutes.
 
-    It used to be handed over after each pass, and on a busy computer one pass takes ten to fifteen
-    minutes: the bot's figures were that old. So it has a thread of its own, like the looks at the
+    It used to be checked after each pass, and on a busy computer one pass takes ten to fifteen
+    minutes: the bot's figures were that much older. So it has a thread of its own, like the looks at the
     computer. Only the watcher that holds the brain hands it over; standing by, the app does it.
     The same trouble is said once, not every minute."""
     trouble = ""
