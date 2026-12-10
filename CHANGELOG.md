@@ -3,6 +3,11 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 131 (2026-12-10): The watcher is not starved on a busy computer
+
+- The watcher (cairn vibe watch, and one pass with --once) puts itself back to normal priority when it starts. Why: Windows hands it a low priority from what started it (sign-in, a scheduled task, a background shell). With the processor at 100% it got 16 seconds of processor time in 13 minutes, one pass never ended, and the Telegram status was not handed over while the app was closed. The desktop app and the chat did this already; the watcher did not ([#138](https://github.com/juw12/cairn/pull/138))
+- What it does not do: it never goes above normal priority, and it changes nothing on a Mac. A pass still reads the whole brain several times, so on a busy computer with a large brain it takes minutes, and the status the bot holds can be that old ([#138](https://github.com/juw12/cairn/pull/138))
+
 ## Build 130 (2026-12-10): The daily Telegram report is right while the app is closed
 
 - While the desktop app is closed, the watcher that starts with the computer (cairn vibe watch) hands the status to the Telegram bot in its place, and starts on what the chat asked. Why: only the open app did it, so with the app closed the daily report was made of figures from the last time it was open, and a task closed since was still named as open ([#137](https://github.com/juw12/cairn/pull/137))
