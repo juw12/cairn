@@ -478,6 +478,8 @@ Actions minutes are running out). If the PC has been off or asleep, the report s
 cairn telegram setup <bot token>   # token from @BotFather's /newbot; then open the link it prints (--hour 8 for mornings)
 cairn telegram show                # print the report here, send nothing
 cairn telegram send                # send it now
+cairn telegram say "..."           # an agent says one thing in the chat: what it decided, what it finished
+cairn telegram ask "..." --choice Yes --choice No   # or asks you there: one press answers, "idk, you decide" leaves it to the agent
 cairn telegram status              # what is connected
 cairn telegram off                 # forget the bot
 ```

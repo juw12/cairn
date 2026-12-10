@@ -3,6 +3,14 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 128 (2026-12-10): The Telegram bot says what an agent decided, and asks you with a button for each answer
+
+- A program or an agent on a computer can say one thing in the bot's chat: cairn telegram say "Parked 3 tasks. 4 stay open." Why: what an agent decided for you was only written in the chat window of the app it ran in, and you had to open that computer to see it ([#135](https://github.com/juw12/cairn/pull/135))
+- It can ask you there too, with a button for each choice, so the answer is one press and nothing is typed: cairn telegram ask "Send the reminder?" --choice "Send it" --choice "Not yet". The press waits on the Worker; cairn telegram answer ID prints it (or ask --wait 600 waits for it), and cairn telegram told ID "..." writes one line under the question saying what came of it and closes it ([#135](https://github.com/juw12/cairn/pull/135))
+- Every question gets one more button, "idk, you decide": pressed, the one who asked goes by its own judgement and says what it chose. You can change an answer in the chat until a computer closed the question ([#135](https://github.com/juw12/cairn/pull/135))
+- Limits: six buttons of 28 characters, twelve open questions, forty messages a day from all computers together, and a question nobody closed is forgotten after a week. Anything that looks like a key is taken out of the words before they leave the computer ([#135](https://github.com/juw12/cairn/pull/135))
+- What it does not do: a press starts nothing by itself. It is read by the program that asked, so a question from a program that has ended is answered to nobody. The Worker has to be deployed again by whoever holds its Cloudflare account; until then say and ask answer that the Worker is from before ([#135](https://github.com/juw12/cairn/pull/135))
+
 ## Build 127 (2026-12-08): Cairn Pro can be bought: a sponsorship on GitHub, and your GitHub name is the key
 
 - Cairn Pro is now a sponsorship on GitHub Sponsors: USD 8 a month, or USD 60 once for a year. The Autopilot page has a button for each. After paying, type the GitHub name you paid with in the Cairn Pro box, or run cairn pro activate NAME. Why: the checkout on Polar never opened, so until today nobody could buy it ([#134](https://github.com/juw12/cairn/pull/134))

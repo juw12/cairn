@@ -1031,6 +1031,47 @@ def cmd_telegram(brain: Brain, args) -> int:
         if action == "off":
             print("Forgot the bot: nothing more is sent." if telegram.off() else "No bot was connected.")
             return 0
+        if action == "say":
+            telegram.say(" ".join([args.token or "", *args.rest]), quiet=args.quiet)
+            print("Said in your Telegram chat.")
+            return 0
+        if action == "ask":
+            asked = telegram.ask(" ".join([args.token or "", *args.rest]), args.choice or [], id=args.id, idk=not args.no_idk)
+            print(asked["id"])
+            if not args.wait:
+                print(("Asked in your Telegram chat" if asked["asked"] else "This question was open already") + f": {' | '.join(asked['choices'])}", file=sys.stderr)
+                return 0
+            word = telegram.wait_for(asked["id"], args.wait)
+            if not word:
+                print(f"No button was pressed within {args.wait} seconds. Later: cairn telegram answer {asked['id']}", file=sys.stderr)
+                return telegram.NO_ANSWER_YET
+            print(word)
+            return 0
+        if action == "answer":
+            if not args.token:
+                print("Usage: cairn telegram answer ID  (the id `cairn telegram ask` printed)", file=sys.stderr)
+                return 2
+            word = telegram.wait_for(args.token, args.wait or 0)
+            if not word:
+                print("No button was pressed yet.", file=sys.stderr)
+                return telegram.NO_ANSWER_YET
+            print(word)
+            return 0
+        if action == "answers":
+            found = telegram.answers()
+            for entry in found:
+                first = str(entry.get("text") or "").splitlines()[0][:70] if entry.get("text") else ""
+                print(f"  {entry.get('id')}: {entry.get('answer') or '(no answer yet)'}  |  {first}")
+            if not found:
+                print("No question is open.")
+            return 0
+        if action == "told":
+            if not args.token:
+                print("Usage: cairn telegram told ID \"what came of it\"  (without words: the question is taken back)", file=sys.stderr)
+                return 2
+            word = telegram.told(args.token, " ".join(args.rest))
+            print(f"Closed. The answer was: {word}" if word else "Taken back: it had no answer.")
+            return 0
         if action == "send":
             result = telegram.send_now(brain)
             if result.get("sent"):
@@ -1186,17 +1227,23 @@ def build_parser() -> argparse.ArgumentParser:
         "telegram",
         help="a Telegram bot that reports Cairn's status from every computer, once a day and on /status",
         description="setup <bot token> | join --worker URL | add NAME | remove NAME | show | push | send | profile | allow ask do | "
-                    "action add NAME -- COMMAND | status | off. "
+                    "action add NAME -- COMMAND | say \"...\" | ask \"...\" --choice A --choice B | answer ID | answers | told ID \"...\" | status | off. "
                     "The bot runs on worker/cairn-telegram.js.",
     )
     telegram_parser.add_argument("telegram_action", nargs="?", default="status",
-                                 choices=["setup", "join", "add", "remove", "show", "push", "send", "profile", "allow", "action", "work", "status", "off"])
+                                 choices=["setup", "join", "add", "remove", "show", "push", "send", "profile", "allow", "action", "work",
+                                          "say", "ask", "answer", "answers", "told", "status", "off"])
     telegram_parser.add_argument("token", nargs="?", help="setup: the bot token @BotFather gave you; add, remove: the computer's name; "
                                                            "allow: ask, do or none; action: add, remove or nothing to list")
     telegram_parser.add_argument("rest", nargs="*", help="allow: more of ask, do; action add NAME -- COMMAND ...")
     telegram_parser.add_argument("--worker", default="", help="setup, join: the Worker's address, https://cairn-telegram.<you>.workers.dev")
     telegram_parser.add_argument("--key", default="", help="setup: the CAIRN_KEY secret the Worker was deployed with")
     telegram_parser.add_argument("--hour", type=int, default=None, help="setup: hour of the daily report, 0-23 (default 21)")
+    telegram_parser.add_argument("--choice", action="append", help="ask: the word on a button (up to 28 characters); give it once for each button")
+    telegram_parser.add_argument("--id", default="", help="ask: a name for the question (a-z, 0-9, -); without it one is made of the words")
+    telegram_parser.add_argument("--wait", type=int, default=0, help="ask, answer: wait this many seconds for a press on a button")
+    telegram_parser.add_argument("--no-idk", action="store_true", help="ask: leave out the button \"idk, you decide\"")
+    telegram_parser.add_argument("--quiet", action="store_true", help="say: the phone does not ring")
     sub.add_parser("init", help="create the brain/ folder layout")
     add_parser = sub.add_parser("add", help='capture: cairn add "todo: ship v1 #release"')
     add_parser.add_argument("text", nargs="+")

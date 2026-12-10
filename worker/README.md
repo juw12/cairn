@@ -95,13 +95,36 @@ computer do anything the computer was not told to take, and a computer that was 
 its own can fetch only its own requests. An order runs with the same rules as work one computer leaves
 for another (no mail to other people, no payments, nothing deleted or published unless the words say so).
 
+**A computer can also say and ask.** A program or an agent working on a computer says one thing in
+the chat (what it decided, what it finished), or asks a question with a button for each choice, so the
+answer is one press and nothing is typed:
+
+```
+cairn telegram say "Parked 3 tasks you said to skip. 4 stay open."
+cairn telegram ask "Send the reminder to the supplier?" --choice "Send it" --choice "Not yet" --id send-reminder
+cairn telegram answer send-reminder        # prints the word on the button; exit 3 while nobody pressed one
+cairn telegram ask "..." --choice Yes --choice No --wait 600     # or wait for the press, up to ten minutes
+cairn telegram told send-reminder "Kept as a draft. Nothing was sent."   # one line under the question; it is closed
+cairn telegram answers                     # the open questions and their answers
+```
+
+Every question gets one more button, **idk, you decide**: pressed, the one who asked goes by its own
+judgement and says in the chat what it chose (`--no-idk` leaves the button out). The answer can be
+changed in the chat until a computer closed the question with `told`. A question has up to six buttons
+of 28 characters; twelve can be open at a time, and one nobody closed is forgotten after a week. The
+computers say and ask forty times a day at most, all together, so a program that went wrong cannot
+fill the chat. Anything that looks like a key is taken out of the words before they leave the computer.
+What it does not do: a press starts nothing by itself. It waits on the Worker until the program that
+asked reads it, so a question from a program that has ended is answered to nobody.
+
 The bot lives on a Worker, not on a computer, for two reasons: office networks often block Telegram, and
 a computer that is off cannot report that it is off. Each computer hands its own figures to the Worker
 (when something changed, and at least every half hour); the Worker draws and sends. A computer that has
 not reported for 75 minutes is shown as quiet, with since when: off, asleep or Cairn closed.
 
 What leaves a computer: session titles, the titles of tasks in progress and of what waits between the
-computers, counts, times, its load and the state of the app; and the answer to what the chat asked of it.
+computers, counts, times, its load and the state of the app; the answer to what the chat asked of it;
+and the words of what a program on it says or asks in the chat.
 No note bodies, log lines, file names or paths otherwise. The Worker's KV store keeps the latest figures of each computer
 only, and sends them to the one chat you paired. Nothing is sent until you set a bot up.
 
