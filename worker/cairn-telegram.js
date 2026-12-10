@@ -17,6 +17,10 @@
 //   GET  /state     (key, or a computer's own key)                     what is held here (never the token)
 //   GET  /jobs      (key, or a computer's own key)  ?machine=          what the chat asked this computer to do
 //   POST /jobs/taken, /jobs/done  (the same)        {id, ok, text}     it started on one; its answer, for the chat
+//   POST /say       (the same)                      {text, quiet}      say one thing in the chat
+//   POST /ask       (the same)                      {id, text, choices}  ask the chat a question, a button for each choice
+//   GET  /asks      (the same)                                         the open questions, and the button pressed on each
+//   POST /asks/done (the same)                      {id, text}         what came of an answer, written under the question
 //   POST /hook      (Telegram)                      /start <code>, the commands, a question, and the buttons
 //   cron, hourly                                                       the daily report; the profile, once
 //
@@ -26,8 +30,12 @@
 // two, and the answer comes back to the chat. A computer takes only what was switched on at the
 // computer itself (cairn telegram allow), so this Worker alone can make no computer do anything.
 //
-// What it will NOT do: answer anyone but the one paired chat, take a status from a computer nobody let
-// in, relay anything else to Telegram, or show the bot token again once it is saved.
+// The other way round a computer can say one thing in the chat (what it decided, what it finished) and
+// ask a question with a button for each choice, so the answer is one press and nothing is typed. The
+// press waits here until that computer reads it. Forty of these a day at most, so nothing can fill the chat.
+//
+// What it will NOT do: answer anyone but the one paired chat, take a status or a message from a computer
+// nobody let in, send to any other chat, or show the bot token again once it is saved.
 //
 // Settings: a KV namespace bound as STORE, and the secret CAIRN_KEY (`npx wrangler secret put CAIRN_KEY`).
 
@@ -52,6 +60,13 @@ const MAX_JOBS = 12;
 const MAX_JOB_TEXT = 1500;
 const ALERTS_A_DAY = 6; // "needs a look" is said by itself this often at most
 const ALERT_AGAIN_MS = 12 * 60 * 60 * 1000; // the same problem is not said twice within this time
+const SAYS_A_DAY = 40; // what the computers say and ask in the chat by themselves, all of them together
+const MAX_ASKS = 12; // questions open at a time
+const MAX_ASK_TEXT = 1500;
+const MAX_CHOICES = 6;
+const MAX_CHOICE = 28; // characters on a button
+const ASK_MS = 7 * DAY_MS; // a question nobody answered, or whose answer nobody read, is forgotten after this
+const ASK_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const UPDATES = ["message", "callback_query"];
 
 // What the bot says about itself. A higher version is written to Telegram once, by the hourly run.
@@ -1561,6 +1576,130 @@ const helpKeys = (off) => ({
   ],
 });
 
+// ---------------------------------------------------------------- what a computer says and asks in the chat
+//
+// A question: {id, text, choices, at, message, pc}. The list ("asks") is written only by a computer: when
+// it asks, and when it says what came of the answer. The press writes a mark of its own ("asked:<id>":
+// {choice, at}), so a press and a new question at the same moment cannot undo each other.
+
+async function paired(env) {
+  const [bot, chat] = await Promise.all([load(env, "bot"), load(env, "chat")]);
+  return bot && chat ? { bot, chat } : null;
+}
+
+// Counted by the day (UTC), over every computer: a program that went wrong cannot fill the chat.
+async function mayTalk(env, now) {
+  const day = clock(now, 0).day;
+  const kept = part(await load(env, "said"));
+  const count = kept.day === day ? Number(kept.count) || 0 : 0;
+  if (count >= SAYS_A_DAY) return false;
+  await save(env, "said", { day, count: count + 1 });
+  return true;
+}
+
+async function asksHeld(env, now) {
+  const held = await load(env, "asks");
+  return (Array.isArray(held) ? held : []).filter((ask) => ask && now - ask.at < ASK_MS);
+}
+
+const askKeys = (ask) => ({ inline_keyboard: ask.choices.map((choice, at) => [{ text: choice, callback_data: `w:${ask.id}:${at}` }]) });
+
+async function sayIt(request, env, fetchImpl, now) {
+  const input = await request.json().catch(() => ({}));
+  const text = typeof input.text === "string" ? input.text.trim() : "";
+  if (!text || text.length > MAX_TEXT) return json({ error: "bad_request" }, 400);
+  const to = await paired(env);
+  if (!to) return json({ error: "not_paired" }, 409);
+  if (!(await mayTalk(env, now))) return json({ error: "too_many_today" }, 429);
+  const sent = await telegram(fetchImpl, to.bot.token, "sendMessage", {
+    chat_id: to.chat.id,
+    text,
+    disable_web_page_preview: true,
+    ...(input.quiet ? { disable_notification: true } : {}),
+  });
+  return sent.ok ? json({ ok: true }) : json({ error: "telegram_refused" }, 502);
+}
+
+// Asking the same question again (same id, same words, same buttons) asks nothing new and keeps the
+// answer that came. An id that is in use for other words is refused: the computer picks another.
+async function askIt(request, env, who, fetchImpl, now) {
+  const input = await request.json().catch(() => ({}));
+  const id = typeof input.id === "string" ? input.id : "";
+  const text = typeof input.text === "string" ? input.text.trim() : "";
+  const choices = Array.isArray(input.choices) ? input.choices.map((choice) => words(choice, MAX_CHOICE + 1)) : [];
+  const twice = new Set(choices.map((choice) => choice.toLowerCase())).size !== choices.length;
+  if (!ASK_ID_RE.test(id) || !text || text.length > MAX_ASK_TEXT || !choices.length || choices.length > MAX_CHOICES || twice || choices.some((choice) => !choice || choice.length > MAX_CHOICE)) {
+    return json({ error: "bad_request" }, 400);
+  }
+  const asks = await asksHeld(env, now);
+  const before = asks.find((ask) => ask.id === id);
+  if (before) {
+    const again = before.text === text && JSON.stringify(before.choices) === JSON.stringify(choices);
+    return again ? json({ ok: true, asked: false }) : json({ error: "id_in_use" }, 409);
+  }
+  if (asks.length >= MAX_ASKS) return json({ error: "too_many_open" }, 429);
+  const to = await paired(env);
+  if (!to) return json({ error: "not_paired" }, 409);
+  if (!(await mayTalk(env, now))) return json({ error: "too_many_today" }, 429);
+  const ask = { id, text, choices, at: now, pc: who.master ? "" : who.id };
+  const sent = await telegram(fetchImpl, to.bot.token, "sendMessage", { chat_id: to.chat.id, text, reply_markup: askKeys(ask), disable_web_page_preview: true });
+  if (!sent.ok) return json({ error: "telegram_refused" }, 502);
+  ask.message = part(sent.result).message_id || null;
+  await Promise.all([save(env, "asks", [...asks, ask]), env.STORE.delete("asked:" + id)]);
+  return json({ ok: true, asked: true });
+}
+
+async function asksFor(env, now) {
+  const asks = await asksHeld(env, now);
+  const marks = await Promise.all(asks.map((ask) => load(env, "asked:" + ask.id)));
+  return json({
+    asks: asks.map((ask, at) => {
+      const choice = marks[at] ? ask.choices[marks[at].choice] : undefined;
+      return { id: ask.id, text: ask.text, choices: ask.choices, at: ask.at, answer: choice === undefined ? null : choice, answered: choice === undefined ? null : marks[at].at };
+    }),
+  });
+}
+
+// A computer has read the answer and says what came of it: one line under the question, the buttons
+// go, and the question is forgotten. Without an answer the question is taken back.
+async function askDone(request, env, fetchImpl, now) {
+  const input = await request.json().catch(() => ({}));
+  const asks = await asksHeld(env, now);
+  const ask = asks.find((entry) => entry.id === input.id);
+  if (!ask) return json({ error: "no_such_question" }, 404);
+  const [mark, to] = await Promise.all([load(env, "asked:" + ask.id), paired(env)]);
+  const choice = mark ? ask.choices[mark.choice] : undefined;
+  const line = words(input.text, 300);
+  const under = choice === undefined ? line || "Not asked any more." : `You answered: ${choice}` + (line ? `\n${line}` : "");
+  if (to && ask.message) await telegram(fetchImpl, to.bot.token, "editMessageText", { chat_id: to.chat.id, message_id: ask.message, text: `${ask.text}\n\n${under}` });
+  await Promise.all([save(env, "asks", asks.filter((entry) => entry !== ask)), env.STORE.delete("asked:" + ask.id)]);
+  return json({ ok: true, answer: choice === undefined ? null : choice });
+}
+
+// A press on a button of a question. The answer can be changed until a computer has acted on it.
+async function pressAsk(env, fetchImpl, now, bot, from, message, answer, id, pick) {
+  const ask = (await asksHeld(env, now)).find((entry) => entry.id === id);
+  if (!ask) {
+    await answer("This one is settled already.");
+    return;
+  }
+  await answer("");
+  if (pick === "c") {
+    await env.STORE.delete("asked:" + id);
+    await telegram(fetchImpl, bot.token, "editMessageText", { chat_id: from, message_id: message.message_id, text: ask.text, reply_markup: askKeys(ask) });
+    return;
+  }
+  const choice = ask.choices[Number(pick)];
+  if (choice === undefined) return;
+  await env.STORE.put("asked:" + id, JSON.stringify({ choice: Number(pick), at: now }), { expirationTtl: 8 * 24 * 3600 });
+  await telegram(fetchImpl, bot.token, "editMessageText", {
+    chat_id: from,
+    message_id: message.message_id,
+    text: `${ask.text}\n\nYou answered: ${choice}`,
+    reply_markup: { inline_keyboard: [[{ text: "Change my answer", callback_data: `w:${id}:c` }]] },
+  });
+}
+
 // ---------------------------------------------------------------- Telegram calls this
 
 // For every message to the bot and every button pressed. Always answers 200, or Telegram keeps retrying.
@@ -1638,6 +1777,11 @@ async function press(env, fetchImpl, now, bot, pressed, updateId) {
     return;
   }
   const edit = (line) => telegram(fetchImpl, bot.token, "editMessageText", { chat_id: from, message_id: message.message_id, text: line });
+  const picked = /^w:([a-z0-9][a-z0-9-]{0,39}):([0-5c])$/.exec(data);
+  if (picked) {
+    await pressAsk(env, fetchImpl, now, bot, from, message, answer, picked[1], picked[2]);
+    return;
+  }
   const go = /^g:([0-9a-f]{8}):([a-z0-9-]{1,40})$/.exec(data);
   const stop = /^x:([0-9a-f]{8})$/.exec(data);
   if (go || stop) {
@@ -1754,7 +1898,7 @@ async function press(env, fetchImpl, now, bot, pressed, updateId) {
 export async function handle(request, env, fetchImpl = fetch, now = Date.now(), context = null) {
   const url = new URL(request.url);
   const route = `${request.method} ${url.pathname}`;
-  if (route === "GET /") return json({ service: "cairn-telegram", version: 3 });
+  if (route === "GET /") return json({ service: "cairn-telegram", version: 4 });
   if (!env.CAIRN_KEY || !env.STORE) return json({ error: "not_configured" }, 500);
   if (route === "POST /hook") {
     const given = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
@@ -1769,6 +1913,10 @@ export async function handle(request, env, fetchImpl = fetch, now = Date.now(), 
   if (route === "GET /jobs") return jobsFor(request, env, who, now);
   if (route === "POST /jobs/taken") return jobMove(request, env, who, fetchImpl, now, false);
   if (route === "POST /jobs/done") return jobMove(request, env, who, fetchImpl, now, true);
+  if (route === "POST /say") return sayIt(request, env, fetchImpl, now);
+  if (route === "POST /ask") return askIt(request, env, who, fetchImpl, now);
+  if (route === "GET /asks") return asksFor(env, now);
+  if (route === "POST /asks/done") return askDone(request, env, fetchImpl, now);
   if (!who.master) return json({ error: "forbidden" }, 403);
   if (route === "POST /setup") return setup(request, env, fetchImpl, now);
   if (route === "POST /off") return off(env, fetchImpl);

@@ -22,6 +22,11 @@ quiet once it stopped reporting.
     cairn telegram allow none           take that back (the default: a computer takes nothing)
     cairn telegram action add NAME -- COMMAND ...   a command the chat may start here with /run
     cairn telegram action remove NAME   take it off the list;  cairn telegram action  lists them
+    cairn telegram say "..."            say one thing in the chat: what was decided, what was finished
+    cairn telegram ask "..." --choice Yes --choice No   ask in the chat, a button for each choice
+    cairn telegram answer ID            the word on the button that was pressed (exit 3: none yet)
+    cairn telegram answers              the open questions and their answers
+    cairn telegram told ID "..."        what came of the answer, written under the question; it is closed
     cairn telegram status               what is connected, and which computers report
     cairn telegram off                  forget the bot (on a joined computer: stop reporting from it)
 
@@ -31,6 +36,12 @@ out, after a press on Run in the chat; /run starts a command from this computer'
 keeps what was asked until this computer fetches it, once a minute. Nothing is taken until `cairn telegram
 allow` was run here: whoever holds the chat can then make this computer act, so it is the owner's switch,
 on each computer, and off until he presses it.
+
+The other way round a program or an agent on this computer can say one thing in the chat and ask a
+question there with buttons, so the answer is one press and nothing is typed. Every question gets one
+more button, "idk, you decide": pressed, the one who asked goes by its own judgement. The press waits on
+the Worker until it is read here (cairn telegram answer, or ask --wait); `told` then writes one line
+under the question and closes it. Anything that looks like a key is taken out of the words first.
 
 What leaves the computer: session titles, the titles of tasks in progress and of what waits between the
 computers, counts, times, the load and the state of the app; and the answer to what the chat asked. No
@@ -1006,6 +1017,127 @@ def work(brain, job_id: str, call=None, run=runner.run_agent, shell=subprocess.r
             spool.unlink()
         except OSError:
             pass
+
+
+# ------------------------------------------------------------ what this computer says and asks in the chat
+
+IDK = "idk, you decide"  # one more button on every question: the one who asked then decides by itself
+SAY_CHARS = 3500
+ASK_CHARS = 1500
+ASK_CHOICES = 6
+CHOICE_CHARS = 28
+ASK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+NO_ANSWER_YET = 3  # the exit code of `answer` and of `--wait` when no button was pressed
+WAIT_STEP = 15  # seconds between two looks at the Worker while waiting
+KEY_LIKE = [
+    re.compile(r"\b\d{5,}:[A-Za-z0-9_-]{30,}"),  # a Telegram bot token
+    re.compile(r"\b(?:ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}"),
+    re.compile(r"\b[A-Fa-f0-9]{32,}\b"),
+]
+TALK_REASONS = {
+    "not_paired": "No chat is paired yet: run `cairn telegram setup <bot token>` and open the link it prints.",
+    "not_found": "The Worker is from before the bot could say and ask: deploy worker/cairn-telegram.js again.",
+    "forbidden": "This computer was not let in yet: press Add it in the bot's chat.",
+    "too_many_today": "The bot said 40 things today already. It says no more until tomorrow (UTC).",
+    "too_many_open": "Twelve questions are open already: answer some in the chat, or close one with `cairn telegram told ID`.",
+    "id_in_use": "That id is in use for another question: pick another --id.",
+    "telegram_refused": "Telegram refused the message.",
+    "no_such_question": "No open question has that id.",
+}
+
+
+def hidden(text: str) -> str:
+    """Anything that looks like a key is taken out before the words leave this computer."""
+    for pattern in KEY_LIKE:
+        text = pattern.sub("(hidden)", text)
+    return text
+
+
+def _units(text: str) -> int:
+    """The length as the Worker counts it (JavaScript: an emoji is two)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _cut(text: str, most: int) -> str:
+    if _units(text) <= most:
+        return text
+    while _units(text) > most - 1:
+        text = text[:-1]
+    return text.rstrip() + "\u2026"
+
+
+def _talk(method: str, path: str, body: dict | None, call) -> dict:
+    status, answer = (call or _call)(method, path, body)
+    if status != 200:
+        raise TelegramError(TALK_REASONS.get(str(answer.get("error") or ""), f"The Worker answered {status} {answer.get('error', '')}".strip()))
+    return answer
+
+
+def say(text: str, quiet: bool = False, call=None) -> str:
+    """Say one thing in the paired chat. -> the words as they were sent."""
+    words = _cut(hidden(str(text or "").strip()), SAY_CHARS)
+    if not words:
+        raise TelegramError("Nothing to say.")
+    _talk("POST", "/say", {"text": words, "quiet": bool(quiet)}, call)
+    return words
+
+
+def ask(text: str, choices: list[str], id: str = "", idk: bool = True, call=None) -> dict:
+    """Ask in the paired chat, a button for each choice and one more for "idk, you decide".
+    -> {"id", "asked": False when this very question was open already, "choices"}.
+    Without an id it is made of the words, so the same words are the same question."""
+    words = _cut(hidden(str(text or "").strip()), ASK_CHARS)
+    buttons = [hidden(re.sub(r"\s+", " ", str(choice or "")).strip()) for choice in choices]
+    if idk and IDK.lower() not in [button.lower() for button in buttons]:
+        buttons.append(IDK)
+    if not words:
+        raise TelegramError("A question needs words.")
+    if not buttons or len(buttons) > ASK_CHOICES:
+        raise TelegramError(f"A question has one to {ASK_CHOICES} buttons" + (f", \"{IDK}\" among them." if idk else "."))
+    for button in buttons:
+        if not button or _units(button) > CHOICE_CHARS:
+            raise TelegramError(f"A button has 1 to {CHOICE_CHARS} characters: \"{button}\"")
+    if len({button.lower() for button in buttons}) != len(buttons):
+        raise TelegramError("Two buttons say the same.")
+    name = id or "q-" + hashlib.sha256("\n".join([words, *buttons]).encode("utf-8")).hexdigest()[:12]
+    if not ASK_ID_RE.match(name):
+        raise TelegramError("An id is 1 to 40 of a-z, 0-9 and -, and begins with a letter or a digit.")
+    answer = _talk("POST", "/ask", {"id": name, "text": words, "choices": buttons}, call)
+    return {"id": name, "asked": bool(answer.get("asked")), "choices": buttons}
+
+
+def answers(call=None) -> list[dict]:
+    """The open questions: [{"id", "text", "choices", "at", "answer": the word pressed or None, "answered"}]."""
+    found = _talk("GET", "/asks", None, call).get("asks")
+    return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
+
+
+def answer_of(id: str, call=None) -> str | None:
+    """The word on the button that was pressed; None when none was yet. Raises when no such question is open."""
+    for entry in answers(call):
+        if entry.get("id") == id:
+            return entry.get("answer") or None
+    raise TelegramError(TALK_REASONS["no_such_question"])
+
+
+def wait_for(id: str, seconds: float, call=None, sleep=time.sleep, clock=time.monotonic) -> str | None:
+    """Look every 15 seconds until a button was pressed or the time is over."""
+    until = clock() + max(0.0, seconds)
+    while True:
+        word = answer_of(id, call)
+        if word or clock() >= until:
+            return word
+        sleep(min(WAIT_STEP, max(1.0, until - clock())))
+
+
+def told(id: str, line: str = "", call=None) -> str | None:
+    """Close a question: one line under it says what came of the answer, and its buttons go.
+    -> the answer it had; None when it was taken back unanswered."""
+    words = _cut(hidden(re.sub(r"\s+", " ", str(line or "")).strip()), 300)
+    return _talk("POST", "/asks/done", {"id": id, "text": words}, call).get("answer") or None
 
 
 # ------------------------------------------------------------ the desktop app's worker

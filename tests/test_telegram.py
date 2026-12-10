@@ -596,6 +596,68 @@ class JobsTest(unittest.TestCase):
         self.assertEqual(telegram.work(self.brain, "ffffffff", call=worker), "no such job waits here")
 
 
+class TalkTest(unittest.TestCase):
+    """What a program on this computer says and asks in the chat."""
+
+    def test_what_is_said_goes_to_the_worker_without_anything_that_looks_like_a_key(self):
+        worker = FakeWorker({"/say": (200, {"ok": True})})
+        sent = telegram.say("  Parked: rotate the token " + TOKEN + "  ", call=worker)
+        self.assertEqual(sent, "Parked: rotate the token (hidden)")
+        self.assertEqual(worker.calls, [("POST", "/say", {"text": "Parked: rotate the token (hidden)", "quiet": False})])
+        self.assertEqual(telegram.hidden("ghp_" + "a" * 36 + " and " + "f" * 40), "(hidden) and (hidden)")
+        self.assertEqual(len(telegram.say("x" * 5000, call=worker)), 3500)
+        with self.assertRaises(telegram.TelegramError):
+            telegram.say("   ", call=worker)
+        old = FakeWorker({"/say": (404, {"error": "not_found"})})
+        with self.assertRaisesRegex(telegram.TelegramError, "deploy worker/cairn-telegram.js again"):
+            telegram.say("hello", call=old)
+
+    def test_every_question_gets_the_button_that_leaves_the_decision_to_the_one_who_asked(self):
+        worker = FakeWorker({"/ask": (200, {"ok": True, "asked": True})})
+        asked = telegram.ask("Send the reminder to the supplier?", ["Send", "Skip"], id="send-reminder", call=worker)
+        self.assertEqual(asked, {"id": "send-reminder", "asked": True, "choices": ["Send", "Skip", "idk, you decide"]})
+        self.assertEqual(worker.calls[0], ("POST", "/ask", {"id": "send-reminder", "text": "Send the reminder to the supplier?", "choices": ["Send", "Skip", "idk, you decide"]}))
+        bare = telegram.ask("Go on?", ["Yes", "No"], idk=False, call=worker)
+        self.assertEqual(bare["choices"], ["Yes", "No"])
+        self.assertRegex(bare["id"], r"^q-[0-9a-f]{12}$")
+        self.assertEqual(telegram.ask("Go on?", ["Yes", "No"], idk=False, call=worker)["id"], bare["id"])  # the same words are the same question
+        self.assertEqual(telegram.ask("Decide for me?", [], call=worker)["choices"], ["idk, you decide"])
+
+    def test_a_question_the_worker_would_refuse_is_refused_here(self):
+        worker = FakeWorker()
+        for text, choices, name in (("", ["Yes"], ""), ("Go on?", ["x" * 29], ""), ("Go on?", ["Yes", "yes"], ""),
+                                    ("Go on?", list("abcdef"), ""), ("Go on?", ["Yes"], "Not An Id")):
+            with self.assertRaises(telegram.TelegramError):
+                telegram.ask(text, choices, id=name, call=worker)
+        self.assertEqual(worker.calls, [])
+        full = FakeWorker({"/ask": (429, {"error": "too_many_open"})})
+        with self.assertRaisesRegex(telegram.TelegramError, "Twelve questions are open"):
+            telegram.ask("Go on?", ["Yes"], call=full)
+
+    def test_the_answer_is_read_waited_for_and_closed_with_one_line(self):
+        open_asks = {"asks": [{"id": "a", "text": "A?", "choices": ["Yes", "idk, you decide"], "at": 1, "answer": None, "answered": None},
+                              {"id": "b", "text": "B?", "choices": ["Yes", "idk, you decide"], "at": 2, "answer": "idk, you decide", "answered": 3}]}
+        worker = FakeWorker({"/asks": (200, open_asks), "/asks/done": (200, {"ok": True, "answer": "idk, you decide"})})
+        self.assertIsNone(telegram.answer_of("a", call=worker))
+        self.assertEqual(telegram.answer_of("b", call=worker), "idk, you decide")
+        with self.assertRaisesRegex(telegram.TelegramError, "No open question"):
+            telegram.answer_of("c", call=worker)
+        naps, now = [], [0.0]
+
+        def nap(seconds):
+            naps.append(seconds)
+            now[0] += seconds
+            if len(naps) == 2:
+                open_asks["asks"][0]["answer"] = "Yes"
+
+        self.assertEqual(telegram.wait_for("a", 60, call=worker, sleep=nap, clock=lambda: now[0]), "Yes")
+        self.assertEqual(naps, [15, 15])
+        open_asks["asks"][0]["answer"] = None
+        self.assertIsNone(telegram.wait_for("a", 20, call=worker, sleep=nap, clock=lambda: now[0]))
+        self.assertEqual(telegram.told("b", "I parked it:  nothing was\nsent.", call=worker), "idk, you decide")
+        self.assertEqual(worker.calls[-1], ("POST", "/asks/done", {"id": "b", "text": "I parked it: nothing was sent."}))
+
+
 HARNESS = """
 async ([source, steps, key]) => {
   const address = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -1341,6 +1403,85 @@ class WorkerTest(unittest.TestCase):
         daily, send = out["results"][2:]
         self.assertEqual(daily["result"], {"sent": False, "why": "not_paired"})
         self.assertEqual((send["status"], send["sent"]), (409, []))
+
+    def test_a_computer_says_one_thing_in_the_chat(self):
+        say = lambda text, headers=MAC_AUTH, **more: {"method": "POST", "path": "/say", "headers": headers, "body": {"text": text, **more}, "now": LATER}  # noqa: E731
+        out = self.run_steps([*TWO, say("Parked 3 tasks. 4 stay open."), say("Done.", AUTH, quiet=True), say("  "), say("x" * 3501),
+                              say("hello", {"Authorization": "Bearer wrong"}), say("hello", {})])
+        first, quiet, empty, long, wrong, nobody = out["results"][len(TWO):]
+        self.assertEqual([call["method"] for call in first["sent"]], ["sendMessage"])
+        self.assertEqual((first["sent"][0]["body"]["chat_id"], first["sent"][0]["body"]["text"]), (42, "Parked 3 tasks. 4 stay open."))
+        self.assertNotIn("disable_notification", first["sent"][0]["body"])
+        self.assertTrue(quiet["sent"][0]["body"]["disable_notification"])
+        self.assertEqual([result["status"] for result in (first, quiet, empty, long, wrong, nobody)], [200, 200, 400, 400, 403, 403])
+        self.assertEqual(sum(len(result["sent"]) for result in (empty, long, wrong, nobody)), 0)
+        unpaired = self.run_steps([SETUP, ASUS, say("hello", AUTH)])["results"][-1]
+        self.assertEqual((unpaired["status"], unpaired["sent"]), (409, []))
+
+    def ask(self, id="send-reminder", text="Send the reminder to the supplier?", choices=("Send", "Skip", "idk, you decide"), headers=MAC_AUTH, now=LATER):
+        return {"method": "POST", "path": "/ask", "headers": headers, "body": {"id": id, "text": text, "choices": list(choices)}, "now": now}
+
+    def test_a_question_has_a_button_for_each_choice_and_the_press_waits_for_the_computer(self):
+        asks = {"method": "GET", "path": "/asks", "headers": MAC_AUTH, "now": LATER}
+        press = lambda pick, chat=42: button(chat, "w:send-reminder:" + pick, now=LATER, photo=False, message_id=500)  # noqa: E731
+        done = {"method": "POST", "path": "/asks/done", "headers": MAC_AUTH, "now": LATER, "body": {"id": "send-reminder", "text": "I kept the draft.  Nothing was sent."}}
+        out = self.run_steps([*TWO, self.ask(), asks, press("1", chat=7), asks, press("1"), asks, press("c"), asks, press("2"), asks, done, asks, press("0"), done])
+        asked, before, stranger, still, skip, after, change, none, idk, last, closed, empty, late, twice = out["results"][len(TWO):]
+        question = asked["sent"][0]["body"]
+        self.assertEqual((asked["body"], question["chat_id"], question["text"]), ({"ok": True, "asked": True}, 42, "Send the reminder to the supplier?"))
+        self.assertEqual(labels(question["reply_markup"]), [["Send"], ["Skip"], ["idk, you decide"]])
+        self.assertEqual([row[0]["callback_data"] for row in question["reply_markup"]["inline_keyboard"]], ["w:send-reminder:0", "w:send-reminder:1", "w:send-reminder:2"])
+        self.assertEqual(before["body"]["asks"], [{"id": "send-reminder", "text": "Send the reminder to the supplier?", "choices": ["Send", "Skip", "idk, you decide"],
+                                                  "at": LATER, "answer": None, "answered": None}])
+        self.assertEqual((stranger["sent"], still["body"]["asks"][0]["answer"]), ([], None))  # only the paired chat answers
+        self.assertEqual([call["method"] for call in skip["sent"]], ["answerCallbackQuery", "editMessageText"])
+        shown = skip["sent"][1]["body"]
+        self.assertEqual((shown["message_id"], shown["text"]), (500, "Send the reminder to the supplier?\n\nYou answered: Skip"))
+        self.assertEqual(labels(shown["reply_markup"]), [["Change my answer"]])
+        self.assertEqual((after["body"]["asks"][0]["answer"], after["body"]["asks"][0]["answered"]), ("Skip", LATER))
+        self.assertEqual(labels(change["sent"][1]["body"]["reply_markup"]), [["Send"], ["Skip"], ["idk, you decide"]])  # the buttons are back
+        self.assertIsNone(none["body"]["asks"][0]["answer"])
+        self.assertEqual(last["body"]["asks"][0]["answer"], "idk, you decide")
+        self.assertEqual(idk["sent"][1]["body"]["text"], "Send the reminder to the supplier?\n\nYou answered: idk, you decide")
+        self.assertEqual(closed["body"], {"ok": True, "answer": "idk, you decide"})
+        under = closed["sent"][0]["body"]
+        self.assertEqual((closed["sent"][0]["method"], under["message_id"]), ("editMessageText", 500))
+        self.assertEqual(under["text"], "Send the reminder to the supplier?\n\nYou answered: idk, you decide\nI kept the draft. Nothing was sent.")
+        self.assertNotIn("reply_markup", under)  # the buttons go once a computer acted on the answer
+        self.assertEqual(empty["body"], {"asks": []})
+        self.assertEqual([call["method"] for call in late["sent"]], ["answerCallbackQuery"])
+        self.assertEqual(late["sent"][0]["body"]["text"], "This one is settled already.")
+        self.assertEqual((twice["status"], twice["sent"]), (404, []))
+        self.assertNotIn("asked:send-reminder", out["kept"])
+
+    def test_the_same_question_is_asked_once_and_one_nobody_answered_can_be_taken_back(self):
+        back = {"method": "POST", "path": "/asks/done", "headers": AUTH, "now": LATER, "body": {"id": "send-reminder"}}
+        out = self.run_steps([*TWO, self.ask(), self.ask(headers=AUTH), self.ask(text="Something else?"), back, self.ask()])
+        first, again, other, taken, anew = out["results"][len(TWO):]
+        self.assertEqual((again["body"], again["sent"]), ({"ok": True, "asked": False}, []))
+        self.assertEqual((other["status"], other["body"], other["sent"]), (409, {"error": "id_in_use"}, []))
+        self.assertEqual(taken["sent"][0]["body"]["text"], "Send the reminder to the supplier?\n\nNot asked any more.")
+        self.assertEqual((taken["body"], anew["body"]), ({"ok": True, "answer": None}, {"ok": True, "asked": True}))
+        self.assertEqual(len(first["sent"]) + len(anew["sent"]), 2)
+
+    def test_a_question_that_is_not_one_is_refused_and_asks_nothing(self):
+        bad = [self.ask(id="Not An Id"), self.ask(text=" "), self.ask(choices=[]), self.ask(choices=list("abcdefg")), self.ask(choices=["x" * 29]),
+               self.ask(choices=["Yes", "yes"]), self.ask(text="x" * 1501), self.ask(headers={})]
+        out = self.run_steps([*TWO, *bad])["results"][len(TWO):]
+        self.assertEqual([result["status"] for result in out], [400] * 7 + [403])
+        self.assertEqual(sum(len(result["sent"]) for result in out), 0)
+        unpaired = self.run_steps([SETUP, ASUS, self.ask(headers=AUTH)])["results"][-1]
+        self.assertEqual((unpaired["status"], unpaired["sent"]), (409, []))
+        many = [self.ask(id=f"q{number}") for number in range(13)]
+        out = self.run_steps([*TWO, *many])["results"][len(TWO):]
+        self.assertEqual([result["status"] for result in out], [200] * 12 + [429])
+        self.assertEqual(out[-1]["body"], {"error": "too_many_open"})
+
+    def test_what_the_computers_say_by_themselves_stops_at_forty_a_day(self):
+        say = lambda number, now=LATER: {"method": "POST", "path": "/say", "headers": MAC_AUTH, "body": {"text": f"line {number}"}, "now": now}  # noqa: E731
+        out = self.run_steps([*TWO, *[say(number) for number in range(41)], self.ask(), say(99, LATER + 24 * HOUR)])["results"][len(TWO):]
+        self.assertEqual([result["status"] for result in out], [200] * 40 + [429, 429, 200])
+        self.assertEqual((out[40]["body"], out[40]["sent"], out[41]["sent"]), ({"error": "too_many_today"}, [], []))
 
     def test_off_forgets_everything(self):
         out = self.run_steps([*TWO, JOIN, {"method": "POST", "path": "/off", "headers": AUTH}, message(42, "/status"), MAC])
