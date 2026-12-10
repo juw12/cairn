@@ -265,6 +265,18 @@ def _short(text: str, limit: int = TITLE_CHARS) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+BRACKETS_RE = re.compile(r"\s*[(\[][^()\[\]]*[)\]]")
+
+
+def _task_name(title: str, limit: int) -> str:
+    """A task by name, without what its title puts in brackets. Part numbers, order numbers and other
+    detail of that kind stay on the computer: the reminder needs the name, and the note has the rest."""
+    plain = str(title or "")
+    for _ in range(3):  # brackets inside brackets
+        plain = BRACKETS_RE.sub("", plain)
+    return _short(plain if plain.strip() else title, limit)
+
+
 def _plural(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
@@ -565,9 +577,9 @@ def facts(brain, app: dict | None = None, now: dt.datetime | None = None, load="
     doing = sum(1 for note in tasks if note["status"] == "doing")
     if todo or doing:
         found["tasks"] = {"todo": todo, "doing": doing}
-        found["doing"] = [_short(note["title"], 80) for note in tasks if note["status"] == "doing"][:MAX_LIST]
+        found["doing"] = [_task_name(note["title"], 80) for note in tasks if note["status"] == "doing"][:MAX_LIST]
         # Named too, so the one report a day can say what is still open instead of only how many.
-        found["todo"] = [_short(note["title"], OPEN_CHARS) for note in tasks if note["status"] == "todo"][:MAX_LIST]
+        found["todo"] = [_task_name(note["title"], OPEN_CHARS) for note in tasks if note["status"] == "todo"][:MAX_LIST]
     waiting, open_handoffs = _waiting_handoffs(brain)
     if open_handoffs:
         found["handoffs"] = waiting
@@ -1146,6 +1158,13 @@ def told(id: str, line: str = "", call=None) -> str | None:
 # ------------------------------------------------------------ the desktop app's worker
 
 
+def look(brain, app: dict | None = None) -> dict:
+    """One look: start on what the chat asked of this computer, then hand the status over when it is due.
+    The desktop app looks once a minute; while it is closed, `cairn vibe watch` looks in its place."""
+    jobs_pass(brain)
+    return push(brain, app)
+
+
 def run_loop(stop: threading.Event, current_brain, log=print, hooks=None, every: float = CHECK_SECONDS) -> None:
     """Keeps the Worker's copy of the status fresh and starts on what the chat asked, once a minute.
     Quiet until a bot was set up or joined."""
@@ -1156,8 +1175,7 @@ def run_loop(stop: threading.Event, current_brain, log=print, hooks=None, every:
         if not reports():
             continue
         try:
-            jobs_pass(current_brain())
-            result = push(current_brain(), app_facts(hooks))
+            result = look(current_brain(), app_facts(hooks))
             if result.get("sent"):
                 failures = 0
             elif result.get("why", "").startswith("Couldn't reach"):

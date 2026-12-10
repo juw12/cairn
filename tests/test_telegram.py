@@ -241,6 +241,12 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(found["doing"], ["Doing"])
         self.assertEqual(found["todo"], ["Ship it"])  # by name, for the one report a day; the body of a task never leaves
         self.assertNotIn("private task body", json.dumps(found))
+        # What a title puts in brackets (part numbers, order numbers) stays on the computer as well.
+        self.assertEqual(telegram._task_name("Follow up the approval (13B2-66Q0901, 13B2-66B0902) with the supplier", 70),
+                         "Follow up the approval with the supplier")
+        self.assertEqual(telegram._task_name("Recap [week 50 (draft)] for Monday", 70), "Recap for Monday")
+        self.assertEqual(telegram._task_name("(private)", 70), "(private)", "a title that is only brackets is kept")
+        self.assertEqual(telegram._task_name("Half open (bracket", 70), "Half open (bracket")
         self.assertEqual((found["handoffs"], found["handoffsOpen"]),
                          ([{"t": "Deploy the Worker again", "from": "Laptop", "to": "Mac", "state": "waiting"}], 1))
         self.assertNotIn("private words of the handoff", json.dumps(found))

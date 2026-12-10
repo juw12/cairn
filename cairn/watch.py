@@ -800,6 +800,58 @@ def watch_owner(kind: str) -> str:
     return f"{kind}:{os.getpid()}"
 
 
+def hand_status(brain: Brain) -> str:
+    """The Telegram status, from a watcher that runs while no Cairn app does. The app hands it over itself
+    once a minute; closed, nothing did, and the daily report went out on figures that were hours old.
+    Returns a line worth saying when the Worker could not be reached, "" otherwise. Never raises."""
+    try:
+        from . import telegram
+
+        if not telegram.reports():
+            return ""
+        why = str(telegram.look(brain).get("why") or "")
+    except Exception as error:  # the status must never stop the watcher
+        return f"Telegram: the status was not handed over ({error})"
+    return f"Telegram: {why}" if why.startswith("Couldn't reach") else ""
+
+
+def code_head() -> str:
+    """The build of Cairn that is on this computer's disk now; "" when it cannot be told."""
+    try:
+        from . import desktop
+
+        return desktop.app_head()
+    except Exception:
+        return ""
+
+
+def newer_code(loaded: str) -> bool:
+    """True when Cairn was updated after this watcher started: it still runs the build it loaded, and
+    what it writes and hands over would stay in the old shape until the next sign-in."""
+    now = code_head()
+    return bool(loaded and now and now != loaded)
+
+
+def has_terminal() -> bool:
+    out = sys.stdout
+    try:
+        return bool(out and out.isatty())
+    except (AttributeError, ValueError):
+        return False
+
+
+def start_again() -> bool:
+    """Start this same watcher as a new process, which loads the build that is on disk now."""
+    command = [sys.executable, "-m", "cairn", *sys.argv[1:]]
+    alone = {"creationflags": 0x00000008 | 0x00000200 | 0x08000000} if os.name == "nt" else {"start_new_session": True}
+    try:
+        subprocess.Popen(command, cwd=str(Path(__file__).resolve().parent.parent), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **alone)
+    except OSError:
+        return False
+    return True
+
+
 def repo_fingerprint(brain: Brain) -> str:
     """Changes whenever the code changes: HEAD plus the working-tree status.
 
@@ -1189,6 +1241,8 @@ def watch(brain: Brain, every: int = EVERY_SECONDS, echo=print, **options) -> No
     echo(f"Watching for AI coding sessions every {every}s (Ctrl+C to stop). Sessions land in brain/sessions/.")
     owner = watch_owner("cli")
     standing_by = False
+    loaded = code_head()
+    trouble = ""
     looks = start_activity_loop(lambda: brain, owner) if options.get("laptop") else None
     try:
         while True:
@@ -1206,6 +1260,21 @@ def watch(brain: Brain, every: int = EVERY_SECONDS, echo=print, **options) -> No
                         echo(f"{stamp} {message}")
                 except WatchError as error:
                     echo(f"warning: {error}")
+                # No Cairn app is looking, or this watcher would be standing by: so it hands the
+                # Telegram status over as well. The same trouble is said once, not every pass.
+                said = hand_status(brain)
+                if said and said != trouble:
+                    echo(f"{stamp} {said}")
+                trouble = said
+            if newer_code(loaded):
+                if has_terminal():
+                    echo(f"{stamp} Cairn was updated. Stop this watcher (Ctrl+C) and start it again to run the new build.")
+                    loaded = code_head()
+                else:  # started with the computer, nobody is there to do it: it starts itself again
+                    release_watch(brain, owner)
+                    if start_again():
+                        return
+                    loaded = code_head()
             time.sleep(max(5, every))
     finally:
         if looks is not None:
