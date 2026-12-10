@@ -489,7 +489,7 @@ Telegram and a PC that is off cannot say so. Deploying it takes about ten minute
 see [`worker/README.md`](worker/README.md). Only the report text leaves the PC (session titles, the titles of
 open tasks without what they put in brackets, counts, sync state), and nothing is sent until you set a bot up.
 While the app is closed, the watcher that starts with the computer (`cairn vibe watch`) keeps the status
-fresh in its place.
+fresh in its place; so does one pass from a timer (`cairn vibe watch --once`).
 
 That one report a day is also the reminder of what is open: under the overview it names the tasks in progress
 and to do, and the questions that still wait for a press on a button. Nothing else is sent for an open item,

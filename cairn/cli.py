@@ -360,7 +360,7 @@ def _vibe_watch(brain: Brain, args) -> int:
         return 0
     try:
         if args.once:
-            messages = watch.watch_once(brain, **options)
+            messages = watch.pass_once(brain, **options)
             print("\n".join(messages) if messages else "No new or changed sessions.")
             return 0
         watch.watch(brain, every=args.every, **options)

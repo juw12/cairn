@@ -575,7 +575,7 @@ class OpenCodeV2Tests(unittest.TestCase):
         out = io.StringIO()
         os.environ["CAIRN_OPENCODE_DB"] = str(self.db)
         try:
-            with redirect_stdout(out), redirect_stderr(out):
+            with redirect_stdout(out), redirect_stderr(out), mock.patch.object(watch, "hand_status", return_value=""):
                 code = main(["--root", str(self.root), "vibe", "watch", "--once", "--no-vector", "--no-github", "--last-reply"])
         finally:
             del os.environ["CAIRN_OPENCODE_DB"]
@@ -677,12 +677,13 @@ class VectorTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         os.environ["CAIRN_OPENCODE_DB"] = str(Path(self.tmp.name) / "none.db")
         try:
-            with redirect_stdout(out), redirect_stderr(err):
+            with redirect_stdout(out), redirect_stderr(err), mock.patch.object(watch, "hand_status", return_value="") as hand:
                 code = main(["--root", str(self.root), "vibe", "watch", "--once", "--no-vector", "--no-github"])
         finally:
             del os.environ["CAIRN_OPENCODE_DB"]
         self.assertEqual(code, 0, err.getvalue())
         self.assertIn("No new or changed sessions", out.getvalue())
+        hand.assert_called_once()  # one pass from a timer hands the Telegram status over too
 
 
 class SilentSessionTests(unittest.TestCase):
@@ -993,3 +994,21 @@ class StandInTests(unittest.TestCase):
                 self.assertEqual(watch.hand_status(self.brain), "Telegram: Couldn't reach the Worker at x")
             with mock.patch.object(telegram, "look", side_effect=RuntimeError("boom")):
                 self.assertIn("boom", watch.hand_status(self.brain))
+
+    def test_one_pass_from_a_timer_hands_the_status_over_too(self):
+        with mock.patch.object(watch, "watch_once", return_value=["one"]), \
+             mock.patch.object(watch, "hand_status", return_value="") as hand:
+            self.assertEqual(watch.pass_once(self.brain), ["one"])
+        hand.assert_called_once_with(self.brain)
+
+    def test_one_pass_says_when_the_worker_could_not_be_reached(self):
+        with mock.patch.object(watch, "watch_once", return_value=[]), \
+             mock.patch.object(watch, "hand_status", return_value="Telegram: Couldn't reach the Worker"):
+            self.assertEqual(watch.pass_once(self.brain), ["Telegram: Couldn't reach the Worker"])
+
+    def test_one_pass_leaves_the_status_to_a_watcher_that_stays(self):
+        watch.claim_watch(self.brain, "app:1")
+        with mock.patch.object(watch, "watch_once", return_value=[]), mock.patch.object(watch, "hand_status") as hand:
+            self.assertEqual(watch.pass_once(self.brain), [])
+        hand.assert_not_called()
+        self.assertFalse(watch.watch_held(self.brain, now=time.time() + watch.CLAIM_STALE_SECONDS + 1), "a claim nobody renewed is over")

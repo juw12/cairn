@@ -182,7 +182,8 @@ the first status it is handed; `cairn telegram profile` does it at once.
 Where the desktop app is open it hands the status over by itself. While it is closed, the watcher
 that starts with the computer (`cairn vibe watch`) does it in its place, so the daily report is not
 made of figures from the last time the app was open. That watcher starts itself again when Cairn was
-updated, so it does not keep handing over the status of an older build. Where neither runs (a server),
+updated, so it does not keep handing over the status of an older build. One pass from a timer
+(`cairn vibe watch --once`, as on a Mac) hands it over too. Where none of these runs (a server),
 have a scheduled task run `cairn telegram push` every few minutes: it is quiet, and does nothing
 until a hand-over is due.
 

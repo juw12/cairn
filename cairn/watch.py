@@ -800,6 +800,25 @@ def watch_owner(kind: str) -> str:
     return f"{kind}:{os.getpid()}"
 
 
+def watch_held(brain: Brain, now: float | None = None) -> bool:
+    """True while a watcher that stays (the Cairn app, the one that starts with the computer, a terminal)
+    holds this brain. A single pass from a timer then leaves the Telegram status to it."""
+    now = time.time() if now is None else now
+    try:
+        held = json.loads(_claim_path(brain).read_text(encoding="utf-8"))
+        return bool(held.get("owner")) and now - float(held.get("at", 0)) < CLAIM_STALE_SECONDS
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def pass_once(brain: Brain, **options) -> list[str]:
+    """`cairn vibe watch --once`: one pass, as a computer runs it from a timer (the Mac does). No watcher
+    stays there, so this pass hands the Telegram status over too, unless one that stays is running."""
+    messages = watch_once(brain, **options)
+    said = "" if watch_held(brain) else hand_status(brain)
+    return [*messages, said] if said else messages
+
+
 def hand_status(brain: Brain) -> str:
     """The Telegram status, from a watcher that runs while no Cairn app does. The app hands it over itself
     once a minute; closed, nothing did, and the daily report went out on figures that were hours old.
