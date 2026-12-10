@@ -50,6 +50,7 @@ const STALE_MS = 150 * 60 * 1000; // a status in the old shape came at least hou
 const QUIET_MS = 75 * 60 * 1000; // a computer reports at least every half hour: quiet after two missed turns
 const IDLE_MINUTES = 30; // nobody at the keyboard this long is worth saying
 const MAX_TEXT = 3500; // Telegram allows 4096 characters a message
+const CAPTION = 1000; // and 1024 under a picture
 const MAX_FACTS = 8000; // characters of JSON one computer may leave here
 const MAX_COMPUTERS = 6;
 const MAX_WAITING = 4;
@@ -309,7 +310,51 @@ export function captionAll(model) {
     lines.push(`<b>${escapeHtml(pc.short)}</b> ${escapeHtml(bits.filter(Boolean).join(", "))}`);
   }
   if (model.newest) lines.push(`<b>Today</b> ${escapeHtml(dayWords(model.shared))}`);
-  return lines.join("\n").slice(0, 1000);
+  return [...lines, ...openLines(model, CAPTION - lines.join("\n").length)].join("\n").slice(0, CAPTION);
+}
+
+// The open tasks by name, in progress first. They are the brain's, which every computer shares, so the
+// one that reported last counts them; a computer on an older Cairn names none, and then the names of
+// the newest one that does are used.
+function openTasks(model) {
+  const tasks = part(model.shared.tasks);
+  const total = count(tasks.todo) + count(tasks.doing);
+  if (!total) return { titles: [], total: 0 };
+  const reported = model.pcs.filter((pc) => pc.record).sort((left, right) => right.record.at - left.record.at);
+  const source = reported.find((pc) => Array.isArray(pc.facts.todo));
+  if (!source) return { titles: [], total };
+  const named = (list) => (Array.isArray(list) ? list : []).map((title) => words(title, 70)).filter(Boolean);
+  return { titles: [...named(source.facts.doing), ...named(source.facts.todo)], total };
+}
+
+// What is still open, under the overview. The daily report is the one reminder of it: nothing else is
+// sent for an open task or an unanswered question, however long it stays open. As many names as fit in
+// `room` characters; the rest is counted.
+function openLines(model, room) {
+  const lines = [];
+  let left = room - 40; // the last line, "+12 more: /tasks", must always fit
+  const add = (line) => {
+    if (line.length + 1 > left) return false;
+    lines.push(line);
+    left -= line.length + 1;
+    return true;
+  };
+  const open = openTasks(model);
+  if (open.titles.length && add(`<b>Open</b> · ${plural(open.total, "task")}`)) {
+    let shown = 0;
+    for (const title of open.titles) {
+      if (!add("\u00b7 " + escapeHtml(title))) break;
+      shown += 1;
+    }
+    if (open.total > shown) lines.push(`+${open.total - shown} more: /tasks`);
+  }
+  const waiting = Array.isArray(model.untapped) ? model.untapped : [];
+  if (waiting.length && add(`<b>Waiting for your tap</b> · ${plural(waiting.length, "question")}`)) {
+    for (const text of waiting) {
+      if (!add("\u00b7 " + escapeHtml(words(text, 60)))) break;
+    }
+  }
+  return lines;
 }
 
 function appWords(facts) {
@@ -416,11 +461,16 @@ function listOf(model, view) {
   if (view === "tasks") {
     const tasks = part(shared.tasks);
     const doing = (Array.isArray(shared.doing) ? shared.doing : []).map((title) => words(title, 90)).filter(Boolean).slice(0, 8);
+    const todo = (Array.isArray(shared.todo) ? shared.todo : []).map((title) => words(title, 90)).filter(Boolean).slice(0, 8 - doing.length);
+    const named = Array.isArray(shared.todo); // an older Cairn names only what is in progress
     return {
       title: "Tasks",
       side: `${count(tasks.todo)} to do, ${count(tasks.doing)} in progress`,
-      items: doing.map((title) => ({ color: C.amber, main: title, side: "", under: "in progress" })),
-      more: Math.max(0, count(tasks.doing) - doing.length),
+      items: [
+        ...doing.map((title) => ({ color: C.amber, main: title, side: "", under: "in progress" })),
+        ...todo.map((title) => ({ color: C.grey, main: title, side: "", under: "to do" })),
+      ],
+      more: Math.max(0, count(tasks.doing) - doing.length) + (named ? Math.max(0, count(tasks.todo) - todo.length) : 0),
       empty: count(tasks.todo) ? "Nothing is in progress." : "No task is open.",
     };
   }
@@ -1026,6 +1076,7 @@ export function report(status, now) {
 // Sends a view as a new message, or puts it in place of the message a button was pressed under.
 async function show(env, fetchImpl, now, view, bot, chatId, messageId = null, wordsOnly = false) {
   const model = picture(await everything(env), now);
+  if (view === "all") model.untapped = await untapped(env, now).catch(() => []);
   if (!model.pcs.length) {
     const answer = await telegram(fetchImpl, bot.token, "sendMessage", { chat_id: chatId, text: report(model.legacy, now), disable_web_page_preview: true });
     return answer.ok ? { sent: true } : { sent: false, why: String(answer.description || "telegram_refused") };
@@ -1602,6 +1653,13 @@ async function asksHeld(env, now) {
   return (Array.isArray(held) ? held : []).filter((ask) => ask && now - ask.at < ASK_MS);
 }
 
+// The questions nobody pressed a button on yet, oldest first: the daily report names them once a day.
+async function untapped(env, now) {
+  const asks = await asksHeld(env, now);
+  const marks = await Promise.all(asks.map((ask) => load(env, "asked:" + ask.id)));
+  return asks.filter((ask, at) => !marks[at]).map((ask) => ask.text);
+}
+
 const askKeys = (ask) => ({ inline_keyboard: ask.choices.map((choice, at) => [{ text: choice, callback_data: `w:${ask.id}:${at}` }]) });
 
 async function sayIt(request, env, fetchImpl, now) {
@@ -1898,7 +1956,7 @@ async function press(env, fetchImpl, now, bot, pressed, updateId) {
 export async function handle(request, env, fetchImpl = fetch, now = Date.now(), context = null) {
   const url = new URL(request.url);
   const route = `${request.method} ${url.pathname}`;
-  if (route === "GET /") return json({ service: "cairn-telegram", version: 4 });
+  if (route === "GET /") return json({ service: "cairn-telegram", version: 5 });
   if (!env.CAIRN_KEY || !env.STORE) return json({ error: "not_configured" }, 500);
   if (route === "POST /hook") {
     const given = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";

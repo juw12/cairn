@@ -50,9 +50,14 @@ quiet, processor, memory, its sessions today), the day in four figures and the s
 seven days. A button opens one computer (load, power, network, the app, the brain's sync, the watcher,
 time at the keyboard by hour), the day (how the sessions stand, checks, tasks, GitHub Actions minutes,
 what is live), or one of three lists: **Live** (each session that runs, on which computer, since when,
-how far), **Tasks** (the ones in progress) and **Handoffs** (what waits between the computers). The
-pressed view takes the place of the one shown, so the chat does not fill up. **Refresh** draws it again.
-`/live`, `/tasks` and `/handoffs` open the lists as commands.
+how far), **Tasks** (the ones in progress, then the ones to do) and **Handoffs** (what waits between
+the computers). The pressed view takes the place of the one shown, so the chat does not fill up.
+**Refresh** draws it again. `/live`, `/tasks` and `/handoffs` open the lists as commands.
+
+Under the overview the report names what is still open: the tasks in progress and to do (as many as fit
+under a picture, the rest counted), and the questions that wait for a press on a button. That daily
+report is the one reminder: an open task or an unanswered question sends nothing by itself, however
+long it stays open. Close the task or press the button and it is gone from the next report.
 
 When something new needs a look (the watcher stopped, the brain is not on GitHub, a check failed) the
 bot says so by itself, once: not again for 12 hours, six messages a day at most, and not at all after
@@ -122,8 +127,8 @@ a computer that is off cannot report that it is off. Each computer hands its own
 (when something changed, and at least every half hour); the Worker draws and sends. A computer that has
 not reported for 75 minutes is shown as quiet, with since when: off, asleep or Cairn closed.
 
-What leaves a computer: session titles, the titles of tasks in progress and of what waits between the
-computers, counts, times, its load and the state of the app; the answer to what the chat asked of it;
+What leaves a computer: session titles, the titles of open tasks (in progress and to do, eight of
+each at most) and of what waits between the computers, counts, times, its load and the state of the app; the answer to what the chat asked of it;
 and the words of what a program on it says or asks in the chat.
 No note bodies, log lines, file names or paths otherwise. The Worker's KV store keeps the latest figures of each computer
 only, and sends them to the one chat you paired. Nothing is sent until you set a bot up.

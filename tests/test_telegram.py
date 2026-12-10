@@ -119,8 +119,11 @@ class StatusTest(unittest.TestCase):
 
     def test_only_titles_and_counts_leave_the_computer(self):
         handed = json.dumps(self.facts()) + self.text()
-        for private in ("secret log text", "pytest", "private task body", "Ship it", self.root.name):
+        for private in ("secret log text", "pytest", "private task body", self.root.name):
             self.assertNotIn(private, handed)
+        # The title of a task to do leaves since build 129, like that of one in progress: the report names what is open.
+        self.assertIn("Ship it", handed)
+        self.assertNotIn("Done", json.dumps(self.facts()["todo"] + self.facts()["doing"]))  # a closed task is not named
 
     def test_the_minute_and_the_processor_do_not_make_a_new_status(self):
         first = self.facts()
@@ -236,6 +239,8 @@ class StatusTest(unittest.TestCase):
             {"t": "Long work", "pc": "Mac", "at": "12 Nov", "p": None},
         ])
         self.assertEqual(found["doing"], ["Doing"])
+        self.assertEqual(found["todo"], ["Ship it"])  # by name, for the one report a day; the body of a task never leaves
+        self.assertNotIn("private task body", json.dumps(found))
         self.assertEqual((found["handoffs"], found["handoffsOpen"]),
                          ([{"t": "Deploy the Worker again", "from": "Laptop", "to": "Mac", "state": "waiting"}], 1))
         self.assertNotIn("private words of the handoff", json.dumps(found))
@@ -1203,6 +1208,54 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(pressed["sent"][1]["method"], "editMessageMedia")  # a list takes the place of the view shown, like the others
         for result in pictures:
             self.assertEqual((result["png"]["head"], result["png"]["opened"][0]), ([137, 80, 78, 71], 800))
+
+    def test_the_daily_report_names_what_is_still_open_and_nothing_else_reminds_of_it(self):
+        open_tasks = ["Follow up <Toyoplas> approval", "Monday recap", "Check the contract"]
+        asus = hand_over("ASUS EXPERTBOOK P5405CSA", "ASUS", tasks={"todo": 3, "doing": 1}, todo=open_tasks)
+        mac = hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, now=T0 + MINUTE, tasks={"todo": 3, "doing": 1})  # an older Cairn: it names none
+        press = button(42, "w:send-reminder:0", now=T0 + 6 * HOUR, photo=False, message_id=500)
+        out = self.run_steps([
+            SETUP, asus, PAIR, JOIN, LET_IN, mac, self.ask(now=T0 + 2 * MINUTE),
+            {"daily": True, "now": T0 + 2 * HOUR}, {"daily": True, "now": T0 + 3 * HOUR}, {"daily": True, "now": T0 + 4 * HOUR},
+            press, message(42, "/status", now=T0 + 7 * HOUR),
+        ])
+        due, hour_later, that_night, pressed, asked_for = out["results"][7:]
+        self.assertEqual([call["method"] for call in due["sent"]], ["sendPhoto"])  # one message: the names ride on the report
+        caption = due["sent"][0]["body"]["caption"].splitlines()
+        self.assertEqual(caption[caption.index("<b>Open</b> · 4 tasks"):], [
+            "<b>Open</b> · 4 tasks",
+            "· Ship the importer",  # in progress comes first
+            "· Follow up &lt;Toyoplas&gt; approval",
+            "· Monday recap",
+            "· Check the contract",
+            "<b>Waiting for your tap</b> · 1 question",
+            "· Send the reminder to the supplier?",
+        ])
+        # Still open an hour later and that night: said once a day, so nothing more is sent.
+        self.assertEqual([(result["result"]["why"], result["sent"]) for result in (hour_later, that_night)], [("already_sent", [])] * 2)
+        self.assertEqual([call["method"] for call in pressed["sent"]], ["answerCallbackQuery", "editMessageText"])
+        later = asked_for["sent"][0]["body"]["caption"]
+        self.assertIn("<b>Open</b> · 4 tasks", later)
+        self.assertNotIn("Waiting for your tap", later)  # answered: it waits for the computer now, not for you
+
+    def test_open_tasks_that_do_not_fit_under_the_picture_are_counted(self):
+        many = [f"Task {at}: " + "a long title of a task that goes on " * 3 for at in range(8)]
+        asus = hand_over("ASUS EXPERTBOOK P5405CSA", "ASUS", tasks={"todo": 30, "doing": 0}, doing=None, todo=many)
+        questions = [self.ask(id=f"q{at}", text=f"Question {at}: " + "is this one fine with you " * 3, headers=AUTH, now=T0 + MINUTE) for at in range(3)]
+        out = self.run_steps([SETUP, asus, PAIR, *questions, message(42, "/status", now=T0 + 5 * MINUTE), message(42, "/tasks", now=T0 + 5 * MINUTE)])
+        status, tasks = out["results"][-2:]
+        caption = status["sent"][0]["body"]["caption"]
+        self.assertLessEqual(len(caption), 1024)  # Telegram's limit under a picture
+        lines = caption.splitlines()
+        self.assertEqual(lines[lines.index("<b>Open</b> · 30 tasks") + 1], "· " + many[0].strip()[:70])
+        shown = sum(1 for line in lines if line.startswith("· Task "))
+        self.assertGreaterEqual(shown, 5)
+        self.assertIn(f"+{30 - shown} more: /tasks", lines)
+        self.assertIn("<b>Waiting for your tap</b> · 3 questions", lines)
+        listed = tasks["sent"][0]["body"]["caption"].splitlines()
+        self.assertEqual(listed[0], "<b>Tasks</b> · 30 to do, 0 in progress")
+        self.assertEqual(listed[1], "to do: " + " ".join(many[0].split())[:90])
+        self.assertEqual(listed[-1], "+24 more")  # six are named in the lines, eight in the picture
 
     def test_a_question_goes_to_a_computer_and_its_answer_comes_back_to_the_chat(self):
         out = self.run_steps([*ABLE, said(42, "what did I ship today?", 70), jobs(AUTH, "ASUS EXPERTBOOK P5405CSA"), jobs()])

@@ -486,8 +486,12 @@ cairn telegram off                 # forget the bot
 
 The bot runs on a small free Cloudflare Worker rather than on the PC, because office networks often block
 Telegram and a PC that is off cannot say so. Deploying it takes about ten minutes:
-see [`worker/README.md`](worker/README.md). Only the report text leaves the PC (session titles, counts, sync
-state), and nothing is sent until you set a bot up.
+see [`worker/README.md`](worker/README.md). Only the report text leaves the PC (session titles, the titles of
+open tasks, counts, sync state), and nothing is sent until you set a bot up.
+
+That one report a day is also the reminder of what is open: under the overview it names the tasks in progress
+and to do, and the questions that still wait for a press on a button. Nothing else is sent for an open item,
+however long it stays open.
 
 ### Hand over a goal: precedent and autopilot
 
