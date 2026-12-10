@@ -2,6 +2,17 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 134,
+      "date": "2026-12-10",
+      "title": "The Telegram status goes every minute, whatever a pass is busy with",
+      "changes": [
+        "The watcher that starts with the computer now hands the Telegram status over once a minute in a thread of its own, as the Cairn app does. Why: it handed it over after each pass, and on the ASUS one pass takes 10 to 15 minutes, so with the app closed the bot's figures were that old (#141)",
+        "What lowered the watcher's priority on the ASUS is found: CPU Eco Toggle, a tray tool there that puts hidden Python programs at below normal every 30 s so the apps in use get the processor first. Two test programs started at normal were both lowered 95 s later. The notes in the code that said \"some 20 s\" now say that. The 5-second check stays: it is what keeps the watcher running where such a tool is (#141)",
+        "The tests run once for a change, not three times: a pull request is tested once on Python 3.13 (it ran twice, for the branch and for the pull request, on two Pythons each), and main once on the newest Python. A newer push ends the run it replaces (#141)",
+        "What it does not do: one pass from a timer (--once, as the Mac runs it) still hands the status over after that pass. The daily report still goes once a day at the hour you set (#141)"
+      ]
+    },
+    {
       "build": 133,
       "date": "2026-12-10",
       "title": "The watcher starts itself again after every update, not only the first",

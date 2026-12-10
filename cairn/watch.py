@@ -61,6 +61,7 @@ MACHINE_FOLDER = "machines"
 HISTORY_KEY = "opencode_history"  # watch state: computer -> when its whole OpenCode history was read
 ACTIVITY_FILE = "cairn-activity.json"  # this computer's use, day by day, between two writes of its note
 ACTIVITY_SECONDS = 60  # how often the computer is looked at, whatever a pass is busy with
+STATUS_SECONDS = 60  # how often the Telegram status is handed over, whatever a pass is busy with
 MACHINE_NOTE_MINUTES = 15  # an unchanged reading is written again after this long, so a reader can tell it is current
 MACHINE_NET_WAIT_SECONDS = 10  # how long a pass waits for the first look at the network
 MACHINE_MOVE_POINTS = 10  # CPU or memory moving this many points is worth a new note
@@ -839,6 +840,36 @@ def hand_status(brain: Brain) -> str:
     return f"Telegram: {why}" if why.startswith("Couldn't reach") else ""
 
 
+def status_loop(brain_of, stopping: threading.Event, owner: str, say=lambda line: None,
+                every: float = STATUS_SECONDS) -> None:
+    """Hand the Telegram status over once a minute until `stopping` is set, as the Cairn app does.
+
+    It used to be handed over after each pass, and on a busy computer one pass takes ten to fifteen
+    minutes: the bot's figures were that old. So it has a thread of its own, like the looks at the
+    computer. Only the watcher that holds the brain hands it over; standing by, the app does it.
+    The same trouble is said once, not every minute."""
+    trouble = ""
+    while not stopping.wait(every):
+        try:
+            brain = brain_of()
+            if brain is None or watch_holder(brain) != owner:
+                continue
+            said = hand_status(brain)
+            if said and said != trouble:
+                say(said)
+            trouble = said
+        except Exception:  # the status must never take the watcher down
+            pass
+
+
+def start_status_loop(brain_of, owner: str, say=lambda line: None, every: float = STATUS_SECONDS) -> threading.Event:
+    """Start handing the status over in the background; set the returned event to stop it."""
+    stopping = threading.Event()
+    threading.Thread(target=status_loop, args=(brain_of, stopping, owner, say, every),
+                     daemon=True, name="cairn-status").start()
+    return stopping
+
+
 def code_head() -> str:
     """The build of Cairn that is on this computer's disk now; "" when it cannot be told."""
     try:
@@ -1274,16 +1305,19 @@ def needs_refresh(brain: Brain, sessions: list[dict], now_ms: int, idle_minutes:
 
 
 def watch(brain: Brain, every: int = EVERY_SECONDS, echo=print, **options) -> None:
-    # Started with the computer or from a timer, Windows hands this watcher a low priority, and a busy
-    # computer drops it again some 20 s after it started. One pass then took over ten minutes and the
-    # Telegram status was never handed over. So it is put back for as long as the watcher runs.
+    # Started with the computer or from a timer, Windows hands this watcher a low priority, and a tool
+    # that keeps background programs out of the way can lower it again a minute or two after it
+    # started (see priority.stay_normal). One pass then took over ten minutes. So it is put back for
+    # as long as the watcher runs.
     normal = priority.stay_normal()
     echo(f"Watching for AI coding sessions every {every}s (Ctrl+C to stop). Sessions land in brain/sessions/.")
     owner = watch_owner("cli")
     standing_by = False
     loaded = code_head()
-    trouble = ""
     looks = start_activity_loop(lambda: brain, owner) if options.get("laptop") else None
+    # No Cairn app is looking while this watcher holds the brain, so it hands the Telegram status over
+    # as well: once a minute in a thread of its own, not once a pass (a pass can take many minutes).
+    status = start_status_loop(lambda: brain, owner, lambda line: echo(f"{dt.datetime.now():%H:%M} {line}"))
     try:
         while True:
             stamp = dt.datetime.now().strftime("%H:%M")
@@ -1300,12 +1334,6 @@ def watch(brain: Brain, every: int = EVERY_SECONDS, echo=print, **options) -> No
                         echo(f"{stamp} {message}")
                 except WatchError as error:
                     echo(f"warning: {error}")
-                # No Cairn app is looking, or this watcher would be standing by: so it hands the
-                # Telegram status over as well. The same trouble is said once, not every pass.
-                said = hand_status(brain)
-                if said and said != trouble:
-                    echo(f"{stamp} {said}")
-                trouble = said
             if newer_code(loaded):
                 if has_terminal():
                     echo(f"{stamp} Cairn was updated. Stop this watcher (Ctrl+C) and start it again to run the new build.")
@@ -1317,6 +1345,7 @@ def watch(brain: Brain, every: int = EVERY_SECONDS, echo=print, **options) -> No
                     loaded = code_head()
             time.sleep(max(5, every))
     finally:
+        status.set()
         if looks is not None:
             looks.set()
         if normal is not None:
