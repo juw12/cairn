@@ -1012,3 +1012,14 @@ class StandInTests(unittest.TestCase):
             self.assertEqual(watch.pass_once(self.brain), [])
         hand.assert_not_called()
         self.assertFalse(watch.watch_held(self.brain, now=time.time() + watch.CLAIM_STALE_SECONDS + 1), "a claim nobody renewed is over")
+
+    def test_the_watcher_that_stays_puts_itself_back_to_normal_priority(self):
+        with mock.patch.object(watch.priority, "keep_normal_priority") as keep:
+            self.run_watch()
+        keep.assert_called_once_with()
+
+    def test_one_pass_from_a_timer_puts_itself_back_to_normal_priority(self):
+        with mock.patch.object(watch.priority, "keep_normal_priority") as keep, \
+             mock.patch.object(watch, "watch_once", return_value=[]), mock.patch.object(watch, "hand_status", return_value=""):
+            watch.pass_once(self.brain)
+        keep.assert_called_once_with()
