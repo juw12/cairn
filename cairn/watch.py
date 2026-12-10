@@ -814,9 +814,13 @@ def watch_held(brain: Brain, now: float | None = None) -> bool:
 def pass_once(brain: Brain, **options) -> list[str]:
     """`cairn vibe watch --once`: one pass, as a computer runs it from a timer (the Mac does). No watcher
     stays there, so this pass hands the Telegram status over too, unless one that stays is running."""
-    priority.keep_normal_priority()
-    messages = watch_once(brain, **options)
-    said = "" if watch_held(brain) else hand_status(brain)
+    normal = priority.stay_normal()  # a pass takes minutes on a busy computer
+    try:
+        messages = watch_once(brain, **options)
+        said = "" if watch_held(brain) else hand_status(brain)
+    finally:
+        if normal is not None:
+            normal.set()
     return [*messages, said] if said else messages
 
 
@@ -1258,9 +1262,10 @@ def needs_refresh(brain: Brain, sessions: list[dict], now_ms: int, idle_minutes:
 
 
 def watch(brain: Brain, every: int = EVERY_SECONDS, echo=print, **options) -> None:
-    # Started with the computer or from a timer, Windows hands this watcher a low priority. On a busy
-    # computer one pass then took over ten minutes and the Telegram status was never handed over.
-    priority.keep_normal_priority()
+    # Started with the computer or from a timer, Windows hands this watcher a low priority, and a busy
+    # computer drops it again some 20 s after it started. One pass then took over ten minutes and the
+    # Telegram status was never handed over. So it is put back for as long as the watcher runs.
+    normal = priority.stay_normal()
     echo(f"Watching for AI coding sessions every {every}s (Ctrl+C to stop). Sessions land in brain/sessions/.")
     owner = watch_owner("cli")
     standing_by = False
@@ -1302,6 +1307,8 @@ def watch(brain: Brain, every: int = EVERY_SECONDS, echo=print, **options) -> No
     finally:
         if looks is not None:
             looks.set()
+        if normal is not None:
+            normal.set()
         release_watch(brain, owner)
 
 
