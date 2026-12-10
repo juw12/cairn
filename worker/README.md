@@ -128,7 +128,8 @@ a computer that is off cannot report that it is off. Each computer hands its own
 not reported for 75 minutes is shown as quiet, with since when: off, asleep or Cairn closed.
 
 What leaves a computer: session titles, the titles of open tasks (in progress and to do, eight of
-each at most) and of what waits between the computers, counts, times, its load and the state of the app; the answer to what the chat asked of it;
+each at most, without what a title puts in brackets: a part number or an order number stays on the
+computer) and of what waits between the computers, counts, times, its load and the state of the app; the answer to what the chat asked of it;
 and the words of what a program on it says or asks in the chat.
 No note bodies, log lines, file names or paths otherwise. The Worker's KV store keeps the latest figures of each computer
 only, and sends them to the one chat you paired. Nothing is sent until you set a bot up.
@@ -178,9 +179,13 @@ the first status it is handed; `cairn telegram profile` does it at once.
    `cairn telegram add "MacBook Pro 15,4"` on the first computer. A computer that was let in can hand
    over its own status and nothing else.
 
-Where the desktop app is open it hands the status over by itself. Where it is not (a Mac that runs
-Cairn from scripts, a server), have a scheduled task run `cairn telegram push` every few minutes: it
-is quiet, and does nothing until a hand-over is due.
+Where the desktop app is open it hands the status over by itself. While it is closed, the watcher
+that starts with the computer (`cairn vibe watch`) does it in its place, so the daily report is not
+made of figures from the last time the app was open. That watcher starts itself again when Cairn was
+updated, so it does not keep handing over the status of an older build. One pass from a timer
+(`cairn vibe watch --once`, as on a Mac) hands it over too. Where none of these runs (a server),
+have a scheduled task run `cairn telegram push` every few minutes: it is quiet, and does nothing
+until a hand-over is due.
 
 `cairn telegram show` prints this computer's status without sending anything, `cairn telegram send`
 sends the report now, `cairn telegram status` says what is connected and which computers report,

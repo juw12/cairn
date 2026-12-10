@@ -575,7 +575,7 @@ class OpenCodeV2Tests(unittest.TestCase):
         out = io.StringIO()
         os.environ["CAIRN_OPENCODE_DB"] = str(self.db)
         try:
-            with redirect_stdout(out), redirect_stderr(out):
+            with redirect_stdout(out), redirect_stderr(out), mock.patch.object(watch, "hand_status", return_value=""):
                 code = main(["--root", str(self.root), "vibe", "watch", "--once", "--no-vector", "--no-github", "--last-reply"])
         finally:
             del os.environ["CAIRN_OPENCODE_DB"]
@@ -677,12 +677,13 @@ class VectorTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         os.environ["CAIRN_OPENCODE_DB"] = str(Path(self.tmp.name) / "none.db")
         try:
-            with redirect_stdout(out), redirect_stderr(err):
+            with redirect_stdout(out), redirect_stderr(err), mock.patch.object(watch, "hand_status", return_value="") as hand:
                 code = main(["--root", str(self.root), "vibe", "watch", "--once", "--no-vector", "--no-github"])
         finally:
             del os.environ["CAIRN_OPENCODE_DB"]
         self.assertEqual(code, 0, err.getvalue())
         self.assertIn("No new or changed sessions", out.getvalue())
+        hand.assert_called_once()  # one pass from a timer hands the Telegram status over too
 
 
 class SilentSessionTests(unittest.TestCase):
@@ -906,3 +907,108 @@ class MachineNoteTests(unittest.TestCase):
             lines = watch.watch_once(self.brain, opencode=False, vector=False, github=False, github_accounts=("grace",))
         sync.assert_called_once_with(self.brain, None, None, account="grace")
         self.assertEqual(lines, ["GitHub: Actions minutes of grace noted in github-usage/grace/"])
+
+
+class _Stop(Exception):
+    """Ends the endless loop of watch.watch at its first sleep."""
+
+
+class StandInTests(unittest.TestCase):
+    """The watcher that starts with the computer does what the app does while the app is closed: it hands
+    the Telegram status over. And it does not keep running an old build after an update."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.brain = Brain(Path(self.tmp.name))
+        self.brain.init()
+        self.said = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_watch(self, heads=("aaa1111",), terminal=False, started=True, trouble=""):
+        heads = list(heads)
+        with mock.patch.object(watch, "watch_once", return_value=[]), \
+             mock.patch.object(watch, "hand_status", return_value=trouble) as hand, \
+             mock.patch.object(watch, "code_head", side_effect=lambda: heads.pop(0) if len(heads) > 1 else heads[0]), \
+             mock.patch.object(watch, "has_terminal", return_value=terminal), \
+             mock.patch.object(watch, "start_again", return_value=started) as again, \
+             mock.patch.object(watch.time, "sleep", side_effect=_Stop):
+            try:
+                watch.watch(self.brain, every=60, echo=self.said.append)
+                stopped = False
+            except _Stop:
+                stopped = True
+        return hand, again, stopped
+
+    def test_it_hands_the_telegram_status_over_while_no_app_is_looking(self):
+        hand, again, _ = self.run_watch()
+        hand.assert_called_once_with(self.brain)
+        again.assert_not_called()
+
+    def test_it_leaves_the_status_to_the_app_while_it_stands_by(self):
+        watch.claim_watch(self.brain, "app:1")
+        hand, _, _ = self.run_watch()
+        hand.assert_not_called()
+
+    def test_trouble_reaching_the_worker_is_said(self):
+        self.run_watch(trouble="Telegram: Couldn't reach the Worker")
+        self.assertTrue(any("Couldn't reach the Worker" in line for line in self.said))
+
+    def test_started_with_the_computer_it_starts_itself_again_on_a_new_build(self):
+        _, again, stopped = self.run_watch(heads=("aaa1111", "bbb2222"))
+        again.assert_called_once_with()
+        self.assertFalse(stopped, "it ends itself: the new process takes over")
+        self.assertTrue(watch.claim_watch(self.brain, "cli:2"), "and it hands the brain back first")
+
+    def test_it_keeps_running_when_the_new_process_could_not_be_started(self):
+        _, again, stopped = self.run_watch(heads=("aaa1111", "bbb2222", "bbb2222"), started=False)
+        again.assert_called_once_with()
+        self.assertTrue(stopped, "it went on to its next pass")
+
+    def test_in_a_terminal_it_says_an_update_came_and_keeps_running(self):
+        _, again, stopped = self.run_watch(heads=("aaa1111", "bbb2222", "bbb2222"), terminal=True)
+        again.assert_not_called()
+        self.assertTrue(stopped)
+        self.assertTrue(any("Cairn was updated" in line for line in self.said))
+
+    def test_a_build_that_cannot_be_read_is_no_reason_to_start_again(self):
+        with mock.patch.object(watch, "code_head", return_value=""):
+            self.assertFalse(watch.newer_code("aaa1111"))
+        with mock.patch.object(watch, "code_head", return_value="bbb2222"):
+            self.assertFalse(watch.newer_code(""))
+            self.assertTrue(watch.newer_code("aaa1111"))
+
+    def test_handing_over_is_quiet_without_a_bot_and_never_raises(self):
+        from cairn import telegram
+
+        with mock.patch.object(telegram, "reports", return_value=False), mock.patch.object(telegram, "look") as look:
+            self.assertEqual(watch.hand_status(self.brain), "")
+            look.assert_not_called()
+        with mock.patch.object(telegram, "reports", return_value=True):
+            with mock.patch.object(telegram, "look", return_value={"sent": True}):
+                self.assertEqual(watch.hand_status(self.brain), "")
+            with mock.patch.object(telegram, "look", return_value={"sent": False, "why": "waiting"}):
+                self.assertEqual(watch.hand_status(self.brain), "")
+            with mock.patch.object(telegram, "look", return_value={"sent": False, "why": "Couldn't reach the Worker at x"}):
+                self.assertEqual(watch.hand_status(self.brain), "Telegram: Couldn't reach the Worker at x")
+            with mock.patch.object(telegram, "look", side_effect=RuntimeError("boom")):
+                self.assertIn("boom", watch.hand_status(self.brain))
+
+    def test_one_pass_from_a_timer_hands_the_status_over_too(self):
+        with mock.patch.object(watch, "watch_once", return_value=["one"]), \
+             mock.patch.object(watch, "hand_status", return_value="") as hand:
+            self.assertEqual(watch.pass_once(self.brain), ["one"])
+        hand.assert_called_once_with(self.brain)
+
+    def test_one_pass_says_when_the_worker_could_not_be_reached(self):
+        with mock.patch.object(watch, "watch_once", return_value=[]), \
+             mock.patch.object(watch, "hand_status", return_value="Telegram: Couldn't reach the Worker"):
+            self.assertEqual(watch.pass_once(self.brain), ["Telegram: Couldn't reach the Worker"])
+
+    def test_one_pass_leaves_the_status_to_a_watcher_that_stays(self):
+        watch.claim_watch(self.brain, "app:1")
+        with mock.patch.object(watch, "watch_once", return_value=[]), mock.patch.object(watch, "hand_status") as hand:
+            self.assertEqual(watch.pass_once(self.brain), [])
+        hand.assert_not_called()
+        self.assertFalse(watch.watch_held(self.brain, now=time.time() + watch.CLAIM_STALE_SECONDS + 1), "a claim nobody renewed is over")
