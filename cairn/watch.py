@@ -857,10 +857,22 @@ def newer_code(loaded: str) -> bool:
 
 
 def has_terminal() -> bool:
+    """True when somebody reads what the watcher says. On Windows the null device answers yes to isatty
+    as well, and that is where a watcher that started itself again writes: it then waited for somebody to
+    restart it by hand and kept running the old build. So there the console itself is asked."""
     out = sys.stdout
     try:
-        return bool(out and out.isatty())
-    except (AttributeError, ValueError):
+        if not (out and out.isatty()):
+            return False
+        if os.name != "nt":
+            return True
+        import ctypes
+        import msvcrt
+
+        mode = ctypes.c_ulong()
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(out.fileno()))
+        return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+    except (AttributeError, ValueError, OSError):
         return False
 
 

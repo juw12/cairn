@@ -6,6 +6,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -1030,3 +1031,15 @@ class StandInTests(unittest.TestCase):
         with mock.patch.object(watch.priority, "stay_normal", return_value=None), \
              mock.patch.object(watch, "watch_once", return_value=["one"]), mock.patch.object(watch, "hand_status", return_value=""):
             self.assertEqual(watch.pass_once(self.brain), ["one"])
+
+    def test_a_watcher_that_started_itself_again_has_no_terminal(self):
+        # Started the way start_again starts it: everything it says goes to the null device.
+        repo = Path(__file__).resolve().parent.parent
+        code = "import sys; from cairn import watch; sys.exit(3 if watch.has_terminal() else 0)"
+        done = subprocess.run([sys.executable, "-c", code], cwd=str(repo), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        self.assertEqual(done.returncode, 0, "the null device was taken for a terminal")
+
+    def test_no_output_at_all_is_no_terminal(self):
+        with mock.patch.object(watch.sys, "stdout", None):
+            self.assertFalse(watch.has_terminal())

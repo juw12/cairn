@@ -2,6 +2,15 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 133,
+      "date": "2026-12-10",
+      "title": "The watcher starts itself again after every update, not only the first",
+      "changes": [
+        "A watcher that started itself again after an update now does so after the next update too. Why: started that way, what it says goes to the null device, and on Windows the null device answers \"yes, a terminal\". So the watcher took itself for one somebody had open, said \"stop this watcher and start it again\" to nobody, and kept running the old build. On the ASUS it stayed on build 131 after 132 arrived. Now the console itself is asked (#140)",
+        "What it does not do: nothing changes on a Mac or on Linux, where the null device was never taken for a terminal. A watcher in a real terminal still leaves the restart to you (#140)"
+      ]
+    },
+    {
       "build": 132,
       "date": "2026-12-10",
       "title": "The watcher stays at normal priority, not only at its start",
