@@ -2,6 +2,15 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 132,
+      "date": "2026-12-10",
+      "title": "The watcher stays at normal priority, not only at its start",
+      "changes": [
+        "The watcher (cairn vibe watch, and one pass with --once) now checks its priority every 5 seconds for as long as it runs and puts itself back to normal. Why: build 131 did it once, at the start. On the ASUS the watcher that started itself after that update was back at below normal within minutes and stopped getting processor time again: a busy computer drops a background process some 20 s after it starts, as the chat's reply runs showed before (#139)",
+        "What it does not do: it never goes above normal priority, and off Windows it starts nothing. What drops the priority on that computer is not found; this only undoes it. A pass still takes minutes there, so the status the bot holds can be that old (#139)"
+      ]
+    },
+    {
       "build": 131,
       "date": "2026-12-10",
       "title": "The watcher is not starved on a busy computer",

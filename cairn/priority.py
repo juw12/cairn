@@ -12,6 +12,7 @@ BELOW_NORMAL = 0x4000
 NORMAL = 0x20
 SET_INFORMATION = 0x0200
 QUERY_LIMITED_INFORMATION = 0x1000
+CHECK_SECONDS = 5
 
 
 def keep_normal_priority(pid: int | None = None) -> None:
@@ -44,3 +45,25 @@ def keep_normal_priority(pid: int | None = None) -> None:
                 kernel.CloseHandle(process)
     except (OSError, AttributeError):
         pass
+
+
+def stay_normal(every: float = CHECK_SECONDS):
+    """Keep this process at normal priority for as long as it runs: now, and again every `every` seconds.
+
+    Once at the start is not enough for a process that stays. On a busy computer a background process
+    was seen dropped to below normal some 20 s after it started, and from then on it got almost no
+    processor time. Returns the Event that stops the checking, or None off Windows where nothing is done.
+    """
+    keep_normal_priority()
+    if os.name != "nt":
+        return None
+    import threading
+
+    stop = threading.Event()
+
+    def check() -> None:
+        while not stop.wait(every):
+            keep_normal_priority()
+
+    threading.Thread(target=check, name="cairn-priority", daemon=True).start()
+    return stop

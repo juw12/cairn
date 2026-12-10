@@ -1013,13 +1013,20 @@ class StandInTests(unittest.TestCase):
         hand.assert_not_called()
         self.assertFalse(watch.watch_held(self.brain, now=time.time() + watch.CLAIM_STALE_SECONDS + 1), "a claim nobody renewed is over")
 
-    def test_the_watcher_that_stays_puts_itself_back_to_normal_priority(self):
-        with mock.patch.object(watch.priority, "keep_normal_priority") as keep:
+    def test_the_watcher_that_stays_keeps_itself_at_normal_priority_until_it_ends(self):
+        with mock.patch.object(watch.priority, "stay_normal") as stay:
             self.run_watch()
-        keep.assert_called_once_with()
+        stay.assert_called_once_with()
+        stay.return_value.set.assert_called_once_with()
 
-    def test_one_pass_from_a_timer_puts_itself_back_to_normal_priority(self):
-        with mock.patch.object(watch.priority, "keep_normal_priority") as keep, \
+    def test_one_pass_from_a_timer_keeps_itself_at_normal_priority_until_it_ends(self):
+        with mock.patch.object(watch.priority, "stay_normal") as stay, \
              mock.patch.object(watch, "watch_once", return_value=[]), mock.patch.object(watch, "hand_status", return_value=""):
             watch.pass_once(self.brain)
-        keep.assert_called_once_with()
+        stay.assert_called_once_with()
+        stay.return_value.set.assert_called_once_with()
+
+    def test_a_watcher_runs_where_priority_is_left_alone(self):
+        with mock.patch.object(watch.priority, "stay_normal", return_value=None), \
+             mock.patch.object(watch, "watch_once", return_value=["one"]), mock.patch.object(watch, "hand_status", return_value=""):
+            self.assertEqual(watch.pass_once(self.brain), ["one"])

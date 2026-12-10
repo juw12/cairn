@@ -3,6 +3,11 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 132 (2026-12-10): The watcher stays at normal priority, not only at its start
+
+- The watcher (cairn vibe watch, and one pass with --once) now checks its priority every 5 seconds for as long as it runs and puts itself back to normal. Why: build 131 did it once, at the start. On the ASUS the watcher that started itself after that update was back at below normal within minutes and stopped getting processor time again: a busy computer drops a background process some 20 s after it starts, as the chat's reply runs showed before ([#139](https://github.com/juw12/cairn/pull/139))
+- What it does not do: it never goes above normal priority, and off Windows it starts nothing. What drops the priority on that computer is not found; this only undoes it. A pass still takes minutes there, so the status the bot holds can be that old ([#139](https://github.com/juw12/cairn/pull/139))
+
 ## Build 131 (2026-12-10): The watcher is not starved on a busy computer
 
 - The watcher (cairn vibe watch, and one pass with --once) puts itself back to normal priority when it starts. Why: Windows hands it a low priority from what started it (sign-in, a scheduled task, a background shell). With the processor at 100% it got 16 seconds of processor time in 13 minutes, one pass never ended, and the Telegram status was not handed over while the app was closed. The desktop app and the chat did this already; the watcher did not ([#138](https://github.com/juw12/cairn/pull/138))
