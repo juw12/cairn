@@ -81,7 +81,8 @@ JOB_MINUTES = 30  # what the chat asked is not started when it is older than thi
 ANSWER_CHARS = 6500  # two Telegram messages
 ACTION_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,15}$")
 PROGRESS_RE = re.compile(r"\[(\d{1,3})%\]")
-MAX_LIST = 8  # live sessions, tasks in progress and waiting handoffs that are named, each
+MAX_LIST = 8  # live sessions, tasks in progress and to do, and waiting handoffs that are named, each
+OPEN_CHARS = 70  # of the title of a task to do: eight of them must fit under the daily picture
 
 ASK_RULES = """\
 The owner of this computer asked this from his phone, through the Telegram bot of Cairn. Nobody is at the
@@ -565,6 +566,8 @@ def facts(brain, app: dict | None = None, now: dt.datetime | None = None, load="
     if todo or doing:
         found["tasks"] = {"todo": todo, "doing": doing}
         found["doing"] = [_short(note["title"], 80) for note in tasks if note["status"] == "doing"][:MAX_LIST]
+        # Named too, so the one report a day can say what is still open instead of only how many.
+        found["todo"] = [_short(note["title"], OPEN_CHARS) for note in tasks if note["status"] == "todo"][:MAX_LIST]
     waiting, open_handoffs = _waiting_handoffs(brain)
     if open_handoffs:
         found["handoffs"] = waiting

@@ -3,6 +3,14 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 129 (2026-12-10): The one Telegram report a day names what is still open
+
+- Under the overview the daily report (and /status) now names the open tasks, in progress first and then to do, and the questions that still wait for a press on a button. Why: the report said "4 to do" and not which four, and a question nobody pressed was said once and never again, so an open item could sit for days without a word ([#136](https://github.com/juw12/cairn/pull/136))
+- It is one message a day, the report that was sent already. An open task or an unanswered question sends nothing by itself, however long it stays open; an hour later and that night nothing more comes. A closed task and an answered question are gone from the next report ([#136](https://github.com/juw12/cairn/pull/136))
+- As many names as fit under a picture (Telegram allows 1,024 characters there): eight of 70 characters at most, the rest counted as "+12 more: /tasks". /tasks lists the tasks to do after the ones in progress ([#136](https://github.com/juw12/cairn/pull/136))
+- What leaves the computer for it: the titles of tasks to do, eight at most, cut at 70 characters. Before, only the titles of tasks in progress left. The body of a task still never leaves ([#136](https://github.com/juw12/cairn/pull/136))
+- What it does not do: it does not ring a second time, sort by due date or say how long something has been open. A computer on an older Cairn names no tasks to do; the names then come from the newest computer that does. The Worker has to be deployed again by whoever holds its Cloudflare account ([#136](https://github.com/juw12/cairn/pull/136))
+
 ## Build 128 (2026-12-10): The Telegram bot says what an agent decided, and asks you with a button for each answer
 
 - A program or an agent on a computer can say one thing in the bot's chat: cairn telegram say "Parked 3 tasks. 4 stay open." Why: what an agent decided for you was only written in the chat window of the app it ran in, and you had to open that computer to see it ([#135](https://github.com/juw12/cairn/pull/135))
