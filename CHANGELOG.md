@@ -3,6 +3,11 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 133 (2026-12-10): The watcher starts itself again after every update, not only the first
+
+- A watcher that started itself again after an update now does so after the next update too. Why: started that way, what it says goes to the null device, and on Windows the null device answers "yes, a terminal". So the watcher took itself for one somebody had open, said "stop this watcher and start it again" to nobody, and kept running the old build. On the ASUS it stayed on build 131 after 132 arrived. Now the console itself is asked ([#140](https://github.com/juw12/cairn/pull/140))
+- What it does not do: nothing changes on a Mac or on Linux, where the null device was never taken for a terminal. A watcher in a real terminal still leaves the restart to you ([#140](https://github.com/juw12/cairn/pull/140))
+
 ## Build 132 (2026-12-10): The watcher stays at normal priority, not only at its start
 
 - The watcher (cairn vibe watch, and one pass with --once) now checks its priority every 5 seconds for as long as it runs and puts itself back to normal. Why: build 131 did it once, at the start. On the ASUS the watcher that started itself after that update was back at below normal within minutes and stopped getting processor time again: a busy computer drops a background process some 20 s after it starts, as the chat's reply runs showed before ([#139](https://github.com/juw12/cairn/pull/139))
