@@ -3,6 +3,13 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 134 (2026-12-10): The Telegram status goes every minute, whatever a pass is busy with
+
+- The watcher that starts with the computer now hands the Telegram status over once a minute in a thread of its own, as the Cairn app does. Why: it handed it over after each pass, and on the ASUS one pass takes 10 to 15 minutes, so with the app closed the bot's figures were that old ([#141](https://github.com/juw12/cairn/pull/141))
+- What lowered the watcher's priority on the ASUS is found: CPU Eco Toggle, a tray tool there that puts hidden Python programs at below normal every 30 s so the apps in use get the processor first. Two test programs started at normal were both lowered 95 s later. The notes in the code that said "some 20 s" now say that. The 5-second check stays: it is what keeps the watcher running where such a tool is ([#141](https://github.com/juw12/cairn/pull/141))
+- The tests run once for a change, not three times: a pull request is tested once on Python 3.13 (it ran twice, for the branch and for the pull request, on two Pythons each), and main once on the newest Python. A newer push ends the run it replaces ([#141](https://github.com/juw12/cairn/pull/141))
+- What it does not do: one pass from a timer (--once, as the Mac runs it) still hands the status over after that pass. The daily report still goes once a day at the hour you set ([#141](https://github.com/juw12/cairn/pull/141))
+
 ## Build 133 (2026-12-10): The watcher starts itself again after every update, not only the first
 
 - A watcher that started itself again after an update now does so after the next update too. Why: started that way, what it says goes to the null device, and on Windows the null device answers "yes, a terminal". So the watcher took itself for one somebody had open, said "stop this watcher and start it again" to nobody, and kept running the old build. On the ASUS it stayed on build 131 after 132 arrived. Now the console itself is asked ([#140](https://github.com/juw12/cairn/pull/140))

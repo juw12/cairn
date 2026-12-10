@@ -233,8 +233,9 @@ def send(chat_id: str, text: str, model: str = "", session: str = "", folder: st
 
 
 def _keep_normal(process: subprocess.Popen) -> None:
-    """On a busy PC a reply run was seen dropped to below-normal priority some 20 s after it started; it
-    then gets almost no processor time and the reply takes minutes or never comes. Put it back while it runs."""
+    """On a busy PC a reply run was put at below-normal priority shortly after it started (a tool that
+    lowers background programs does that, see priority.stay_normal); it then gets almost no processor
+    time and the reply takes minutes or never comes. Put it back while it runs."""
     while process.poll() is None:
         keep_normal_priority(process.pid)
         time.sleep(PRIORITY_CHECK_S)

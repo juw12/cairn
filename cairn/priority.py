@@ -50,9 +50,11 @@ def keep_normal_priority(pid: int | None = None) -> None:
 def stay_normal(every: float = CHECK_SECONDS):
     """Keep this process at normal priority for as long as it runs: now, and again every `every` seconds.
 
-    Once at the start is not enough for a process that stays. On a busy computer a background process
-    was seen dropped to below normal some 20 s after it started, and from then on it got almost no
-    processor time. Returns the Event that stops the checking, or None off Windows where nothing is done.
+    Once at the start is not enough for a process that stays. A tool that keeps background programs
+    out of the way of the app in use can lower it later: on the computer this was found on, a tray tool
+    looked for hidden Python programs every 30 s and put them at below normal, which on that busy
+    computer came 95 s after the start (measured). From then on the process got almost no processor
+    time. Returns the Event that stops the checking, or None off Windows where nothing is done.
     """
     keep_normal_priority()
     if os.name != "nt":

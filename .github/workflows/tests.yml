@@ -1,11 +1,19 @@
 name: tests
 
+# One run for each change. A pull request is tested once (it used to run twice: for the push to its
+# branch and again for the pull request), on one Python; main is then tested on the newest Python, so
+# both versions are still covered. A newer push ends the run it replaces.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -13,7 +21,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        python: ["3.13", "3.x"]
+        python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.13"]' || '["3.x"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

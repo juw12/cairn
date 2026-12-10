@@ -931,6 +931,7 @@ class StandInTests(unittest.TestCase):
         heads = list(heads)
         with mock.patch.object(watch, "watch_once", return_value=[]), \
              mock.patch.object(watch, "hand_status", return_value=trouble) as hand, \
+             mock.patch.object(watch, "start_status_loop") as status, \
              mock.patch.object(watch, "code_head", side_effect=lambda: heads.pop(0) if len(heads) > 1 else heads[0]), \
              mock.patch.object(watch, "has_terminal", return_value=terminal), \
              mock.patch.object(watch, "start_again", return_value=started) as again, \
@@ -940,21 +941,57 @@ class StandInTests(unittest.TestCase):
                 stopped = False
             except _Stop:
                 stopped = True
+        self.status = status
         return hand, again, stopped
+
+    def run_status(self, count, owner, results):
+        """`count` minutes of the status thread; `results` is what handing over gives, in turn."""
+        stopping = mock.Mock()
+        stopping.wait.side_effect = [False] * count + [True]
+        with mock.patch.object(watch, "hand_status", side_effect=results) as hand:
+            watch.status_loop(lambda: self.brain, stopping, owner, self.said.append)
+        return hand
 
     def test_it_hands_the_telegram_status_over_while_no_app_is_looking(self):
         hand, again, _ = self.run_watch()
-        hand.assert_called_once_with(self.brain)
+        owner = watch.watch_owner("cli")
+        self.status.assert_called_once()
+        self.assertEqual(self.status.call_args.args[1], owner, "the thread hands over for this watcher")
+        self.assertIs(self.status.call_args.args[0](), self.brain)
+        self.status.return_value.set.assert_called_once_with()  # and it stops with the watcher
+        hand.assert_not_called()  # not once a pass any more: a pass can take many minutes
         again.assert_not_called()
 
-    def test_it_leaves_the_status_to_the_app_while_it_stands_by(self):
-        watch.claim_watch(self.brain, "app:1")
-        hand, _, _ = self.run_watch()
-        hand.assert_not_called()
+    def test_the_status_goes_every_minute_while_a_pass_is_busy(self):
+        owner = watch.watch_owner("cli")
+        watch.claim_watch(self.brain, owner)
+        hand = self.run_status(8, owner, [""] * 8)  # eight minutes with no pass finishing
+        self.assertEqual(hand.call_count, 8)
+        hand.assert_called_with(self.brain)
 
-    def test_trouble_reaching_the_worker_is_said(self):
-        self.run_watch(trouble="Telegram: Couldn't reach the Worker")
-        self.assertTrue(any("Couldn't reach the Worker" in line for line in self.said))
+    def test_it_leaves_the_status_to_the_app_while_it_stands_by(self):
+        owner = watch.watch_owner("cli")
+        self.assertEqual(self.run_status(3, owner, []).call_count, 0, "nobody holds the brain yet")
+        watch.claim_watch(self.brain, "app:1")
+        self.assertEqual(self.run_status(3, owner, []).call_count, 0, "the app holds it and hands the status over")
+
+    def test_trouble_reaching_the_worker_is_said_once(self):
+        owner = watch.watch_owner("cli")
+        watch.claim_watch(self.brain, owner)
+        trouble = "Telegram: Couldn't reach the Worker"
+        self.run_status(5, owner, [trouble, trouble, "", trouble, trouble])
+        self.assertEqual(self.said, [trouble, trouble], "once when it starts, and once when it comes back")
+
+    def test_a_handing_over_that_fails_does_not_stop_the_next_one(self):
+        owner = watch.watch_owner("cli")
+        watch.claim_watch(self.brain, owner)
+        hand = self.run_status(3, owner, [RuntimeError("no"), "", ""])
+        self.assertEqual(hand.call_count, 3)
+
+    def test_what_the_status_thread_says_carries_the_time(self):
+        self.run_watch()
+        self.status.call_args.args[2]("Telegram: Couldn't reach the Worker")
+        self.assertRegex(self.said[-1], r"^\d\d:\d\d Telegram: Couldn't reach the Worker$")
 
     def test_started_with_the_computer_it_starts_itself_again_on_a_new_build(self):
         _, again, stopped = self.run_watch(heads=("aaa1111", "bbb2222"))
