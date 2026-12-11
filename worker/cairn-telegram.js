@@ -67,6 +67,8 @@ const MAX_ASK_TEXT = 1500;
 const MAX_CHOICES = 6;
 const MAX_CHOICE = 28; // characters on a button
 const MAX_NOTE = 120; // characters that say what a button does, under the question
+const MAX_TYPED = 500; // characters of an answer that was typed, not pressed
+const TYPING_MS = 30 * 60 * 1000; // after "Type my answer", the next message is the answer for this long
 const ASK_MS = 7 * DAY_MS; // a question nobody answered, or whose answer nobody read, is forgotten after this
 const ASK_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const UPDATES = ["message", "callback_query"];
@@ -1786,7 +1788,8 @@ const helpKeys = (off) => ({
 //
 // A question: {id, text, choices, at, message, pc}. The list ("asks") is written only by a computer: when
 // it asks, and when it says what came of the answer. The press writes a mark of its own ("asked:<id>":
-// {choice, at}), so a press and a new question at the same moment cannot undo each other.
+// {choice, at}, or {text, at} for an answer that was typed), so a press and a new question at the same
+// moment cannot undo each other. "typing": {id, at} while the chat's next message is the answer to one.
 
 async function paired(env) {
   const [bot, chat] = await Promise.all([load(env, "bot"), load(env, "chat")]);
@@ -1827,8 +1830,14 @@ function askNumbers(ask) {
 
 function askKeys(ask) {
   const numbers = askNumbers(ask);
-  return { inline_keyboard: ask.choices.map((choice, at) => [{ text: (numbers[at] ? `${numbers[at]} \u00b7 ` : "") + choice, callback_data: `w:${ask.id}:${at}` }]) };
+  const keys = ask.choices.map((choice, at) => [{ text: (numbers[at] ? `${numbers[at]} \u00b7 ` : "") + choice, callback_data: `w:${ask.id}:${at}` }]);
+  return { inline_keyboard: [...keys, [{ text: "Type my answer", callback_data: `w:${ask.id}:t` }]] }; // for the answer no button says
 }
+
+const changeKey = (id) => ({ inline_keyboard: [[{ text: "Change my answer", callback_data: `w:${id}:c` }]] });
+
+// What was answered: the word on the button that was pressed, or the words that were typed.
+const answerOf = (ask, mark) => (!mark ? undefined : typeof mark.text === "string" ? mark.text : ask.choices[mark.choice]);
 
 // A question as the chat shows it: its words laid out, then what each button does while it is open,
 // or what came of it. As HTML, and as plain words for the day Telegram cannot read the HTML.
@@ -1912,8 +1921,9 @@ async function asksFor(env, now) {
   const marks = await Promise.all(asks.map((ask) => load(env, "asked:" + ask.id)));
   return json({
     asks: asks.map((ask, at) => {
-      const choice = marks[at] ? ask.choices[marks[at].choice] : undefined;
-      return { id: ask.id, text: ask.text, choices: ask.choices, at: ask.at, answer: choice === undefined ? null : choice, answered: choice === undefined ? null : marks[at].at };
+      const choice = answerOf(ask, marks[at]);
+      const typed = choice !== undefined && typeof marks[at].text === "string" ? { typed: true } : {}; // his own words, not a button's
+      return { id: ask.id, text: ask.text, choices: ask.choices, at: ask.at, answer: choice === undefined ? null : choice, answered: choice === undefined ? null : marks[at].at, ...typed };
     }),
   });
 }
@@ -1926,7 +1936,7 @@ async function askDone(request, env, fetchImpl, now) {
   const ask = asks.find((entry) => entry.id === input.id);
   if (!ask) return json({ error: "no_such_question" }, 404);
   const [mark, to] = await Promise.all([load(env, "asked:" + ask.id), paired(env)]);
-  const choice = mark ? ask.choices[mark.choice] : undefined;
+  const choice = answerOf(ask, mark);
   const line = words(input.text, 300);
   const taken = line || "Not asked any more.";
   const under = choice === undefined ? { html: escapeHtml(taken), plain: taken } : answered(choice, line);
@@ -1943,6 +1953,15 @@ async function pressAsk(env, fetchImpl, now, bot, from, message, answer, id, pic
     return;
   }
   const here = { chat_id: from, message_id: message.message_id };
+  if (pick === "t") {
+    await env.STORE.put("typing", JSON.stringify({ id, at: now }), { expirationTtl: TYPING_MS / 1000 });
+    await answer("Type your answer and send it here.");
+    const line = "and send it here. Your next message is the answer.";
+    const under = { html: `<b>Type your answer</b> ${line}`, plain: `Type your answer ${line}` };
+    await showAsk(fetchImpl, bot.token, "editMessageText", { ...here, reply_markup: { inline_keyboard: [[{ text: "Back to the buttons", callback_data: `w:${id}:c` }]] } }, ask, under);
+    return;
+  }
+  if (part(await load(env, "typing")).id === id) await env.STORE.delete("typing"); // a press on a button: nothing is typed for it any more
   if (pick === "c") {
     await answer("");
     await env.STORE.delete("asked:" + id);
@@ -1956,7 +1975,25 @@ async function pressAsk(env, fetchImpl, now, bot, from, message, answer, id, pic
   }
   await env.STORE.put("asked:" + id, JSON.stringify({ choice: Number(pick), at: now }), { expirationTtl: 8 * 24 * 3600 });
   await answer(`Got it: ${choice}`); // a word on the screen right where the thumb is: the press was taken
-  await showAsk(fetchImpl, bot.token, "editMessageText", { ...here, reply_markup: { inline_keyboard: [[{ text: "Change my answer", callback_data: `w:${id}:c` }]] } }, ask, answered(choice));
+  await showAsk(fetchImpl, bot.token, "editMessageText", { ...here, reply_markup: changeKey(id) }, ask, answered(choice));
+}
+
+// Words typed in the chat that answer a question: a reply to the question's message, or the next
+// message after "Type my answer". -> false when they answer none, and are taken as any other words.
+async function typedAnswer(env, fetchImpl, now, bot, from, message, text) {
+  const replied = part(message.reply_to_message).message_id;
+  const typing = part(await load(env, "typing"));
+  const waits = Boolean(typing.id) && now - typing.at < TYPING_MS;
+  if (!replied && !waits) return false;
+  const asks = await asksHeld(env, now);
+  const ask = replied ? asks.find((entry) => entry.message === replied) : asks.find((entry) => entry.id === typing.id);
+  if (!ask) return false;
+  const said = words(text, MAX_TYPED);
+  await env.STORE.put("asked:" + ask.id, JSON.stringify({ text: said, at: now }), { expirationTtl: 8 * 24 * 3600 });
+  if (typing.id) await env.STORE.delete("typing");
+  if (ask.message) await showAsk(fetchImpl, bot.token, "editMessageText", { chat_id: from, message_id: ask.message, reply_markup: changeKey(ask.id) }, ask, answered(said));
+  await telegram(fetchImpl, bot.token, "sendMessage", { chat_id: from, text: `Got it: ${said}`, disable_web_page_preview: true }, true);
+  return true;
 }
 
 // ---------------------------------------------------------------- Telegram calls this
@@ -1998,6 +2035,7 @@ async function hook(request, env, fetchImpl, now) {
   const command = /^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(text);
   const name = command ? command[1].toLowerCase() : "";
   const rest = command && command[2] ? command[2].trim() : "";
+  if (!command && (await typedAnswer(env, fetchImpl, now, bot, from, message, text))) return json({ ok: true }); // the answer to a question, typed
   const views = { status: "all", start: "all", today: "day", live: "live", tasks: "tasks", handoffs: "hand" };
   if (start || (views[name] && !rest)) {
     const again = Number.isInteger(update.update_id) && (await secondTry(env, "update:" + update.update_id));
@@ -2036,7 +2074,7 @@ async function press(env, fetchImpl, now, bot, pressed, updateId) {
     return;
   }
   const edit = (line) => telegram(fetchImpl, bot.token, "editMessageText", { chat_id: from, message_id: message.message_id, text: line });
-  const picked = /^w:([a-z0-9][a-z0-9-]{0,39}):([0-5c])$/.exec(data);
+  const picked = /^w:([a-z0-9][a-z0-9-]{0,39}):([0-5ct])$/.exec(data);
   if (picked) {
     await pressAsk(env, fetchImpl, now, bot, from, message, answer, picked[1], picked[2]);
     return;

@@ -107,7 +107,7 @@ answer is one press and nothing is typed:
 ```
 cairn telegram say "Parked 3 tasks you said to skip. 4 stay open."
 cairn telegram ask "Send the reminder to the supplier?" --choice "Send it" --choice "Not yet" --id send-reminder
-cairn telegram answer send-reminder        # prints the word on the button; exit 3 while nobody pressed one
+cairn telegram answer send-reminder        # prints the word on the button, or what you typed; exit 3 while there is no answer
 cairn telegram ask "..." --choice Yes --choice No --wait 600     # or wait for the press, up to ten minutes
 cairn telegram told send-reminder "Kept as a draft. Nothing was sent."   # one line under the question; it is closed
 cairn telegram answers                     # the open questions and their answers
@@ -133,6 +133,15 @@ The chat then shows, under the question, `1 · Send it now: the mail goes out to
 `2 · Not yet`. What a button does has up to 120 characters. A press is confirmed where the thumb is
 ("Got it: Send it now"), and the message then shows **You answered:** with the choice. The computer
 still reads the plain word, "Send it now", without the number.
+
+**An answer no button says can be typed** (build 138). Every open question has one more button, **Type
+my answer**. Pressed, the question says "Type your answer and send it here", and the next message in
+the chat is the answer, in your own words (for half an hour; a command such as /status is still a
+command, and **Back to the buttons** undoes the press). A reply to the question's message answers it
+too, without any press. The bot says "Got it: ..." and the question shows **You answered:** with your
+words; Change my answer still works. The computer reads the words with `cairn telegram answer`, which
+says on stderr that they were typed and are not one of the buttons, so a program does only what the
+words clearly say. Up to 500 characters.
 
 **What is said is laid out for a phone** (build 136). A long paragraph, said or asked, is sent with its
 first sentence alone and in bold, each further sentence a line of its own, and the question it ends on

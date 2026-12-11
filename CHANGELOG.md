@@ -3,6 +3,13 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 138 (2026-12-11): An answer no button says can be typed in the Telegram chat
+
+- Every question from the bot has one more button, Type my answer. Press it, and the next message you send in the chat is the answer, in your own words. The bot says "Got it: ..." and the question shows "You answered:" with your words. Why: when none of the buttons fit, the only ways out were "idk, you decide" or going back to the computer ([#145](https://github.com/juw12/cairn/pull/145))
+- A reply to the question's message answers it too, without pressing anything. Before, such a reply went to a computer's AI app as a new question ([#145](https://github.com/juw12/cairn/pull/145))
+- The computer reads typed words as it reads a button: cairn telegram answer prints them. It also says that they were typed and are not one of the buttons, and cairn telegram answers marks them "(typed)", so a program does only what the words clearly say ([#145](https://github.com/juw12/cairn/pull/145))
+- What it does not do: the buttons stay, and one tap is still enough for every question. After Type my answer the bot waits half an hour for the words; a command such as /status is still a command in that time, and Back to the buttons undoes the press. Typed words have up to 500 characters. A question asked before this build gets the button only when its buttons are shown again ([#145](https://github.com/juw12/cairn/pull/145))
+
 ## Build 137 (2026-12-11): Every question from the Telegram bot is one press to answer
 
 - A choice can say what pressing it does: --choice "Send it now | the mail goes out today". The chat shows it under the question as "1 · Send it now: the mail goes out today", and the button reads "1 · Send it now", so the number under the question is the number on the button. Why: a button of 28 characters often could not say what it would start, and the explanation sat somewhere in the paragraph above ([#144](https://github.com/juw12/cairn/pull/144))

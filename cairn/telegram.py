@@ -26,7 +26,7 @@ quiet once it stopped reporting.
     cairn telegram ask "..." --choice Yes --choice No   ask in the chat, a button for each choice
     cairn telegram ask "..." --choice "Send it | the mail goes today" --choice "Not yet | the draft stays"
                                         the same, and under the question what each button does
-    cairn telegram answer ID            the word on the button that was pressed (exit 3: none yet)
+    cairn telegram answer ID            the word on the button that was pressed, or what he typed (exit 3: none yet)
     cairn telegram answers              the open questions and their answers
     cairn telegram told ID "..."        what came of the answer, written under the question; it is closed
     cairn telegram status               what is connected, and which computers report
@@ -44,7 +44,9 @@ question there with buttons, so the answer is one press and nothing is typed. A 
 without choices gets Yes and No, and `say` refuses words that end in a question mark: a question always
 has buttons. A choice written "Word | what pressing it does" has the second part under the question,
 with the number that is on its button. Every question gets one
-more button, "idk, you decide": pressed, the one who asked goes by its own judgement. The press waits on
+more button, "idk, you decide": pressed, the one who asked goes by its own judgement. And one for the
+answer no button says, "Type my answer": the next message in the chat is the answer then, in his own
+words (`answer` prints them, and says on stderr that they were typed). The press waits on
 the Worker until it is read here (cairn telegram answer, or ask --wait); `told` then writes one line
 under the question and closes it. Anything that looks like a key is taken out of the words first.
 
@@ -1051,6 +1053,7 @@ YES_NO = ["Yes", "No"]  # the buttons of a question that came with none
 QUESTION_END = re.compile(r"[?\uff1f][\"'\u201d\u2019)\]*_\s]*$")
 ASK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 NO_ANSWER_YET = 3  # the exit code of `answer` and of `--wait` when no button was pressed
+TYPED_NOTE = "He typed this answer himself: it is not one of the buttons. Do only what his words clearly say."
 WAIT_STEP = 15  # seconds between two looks at the Worker while waiting
 KEY_LIKE = [
     re.compile(r"\b\d{5,}:[A-Za-z0-9_-]{30,}"),  # a Telegram bot token
@@ -1150,7 +1153,8 @@ def ask(text: str, choices: list[str], id: str = "", idk: bool = True, call=None
 
 
 def answers(call=None) -> list[dict]:
-    """The open questions: [{"id", "text", "choices", "at", "answer": the word pressed or None, "answered"}]."""
+    """The open questions: [{"id", "text", "choices", "at", "answer": the word pressed or None, "answered"}].
+    An answer he typed himself ("Type my answer", or a reply to the question) has "typed": True as well."""
     found = _talk("GET", "/asks", None, call).get("asks")
     return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
 
@@ -1161,6 +1165,11 @@ def answer_of(id: str, call=None) -> str | None:
         if entry.get("id") == id:
             return entry.get("answer") or None
     raise TelegramError(TALK_REASONS["no_such_question"])
+
+
+def typed(id: str, call=None) -> bool:
+    """True when the answer is his own words, typed in the chat, and not the word on a button."""
+    return any(entry.get("id") == id and bool(entry.get("typed")) for entry in answers(call))
 
 
 def wait_for(id: str, seconds: float, call=None, sleep=time.sleep, clock=time.monotonic) -> str | None:
