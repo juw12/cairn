@@ -941,7 +941,7 @@ class WorkerTest(unittest.TestCase):
         out = self.run_steps([SETUP, STATUS, message(666, "/start wrong-code-000"), message(666, "/status"), PAIR, message(666, "/start " + CODE)])
         _, _, wrong, stranger, paired, replay = out["results"]
         self.assertEqual(len(wrong["sent"]), 1)
-        self.assertIn("run `cairn telegram setup`", wrong["sent"][0]["body"]["text"])
+        self.assertIn("run <code>cairn telegram setup</code>", wrong["sent"][0]["body"]["text"])  # what is typed is set as code
         self.assertEqual(stranger["sent"], [])  # strangers learn nothing
         self.assertEqual([call["body"]["chat_id"] for call in paired["sent"]], [42, 42])
         self.assertIn("Paired. Cairn reports here every day at 21:00", paired["sent"][0]["body"]["text"])
@@ -1045,6 +1045,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(lines, [
             "<b>Cairn · Fri 13 Nov</b>",
             "All good.",
+            "",
             "<b>ASUS</b> on, light load, 3 sessions, 1 live",
             "<b>Mac</b> on, light load, 2 sessions, 1 live",
             "<b>Today</b> 5 sessions, 2 shipped, 2h 47m",
@@ -1067,7 +1068,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(labels(edit["reply_markup"]), [["Overview", "ASUS", "Today"], ["Live", "Tasks", "Handoffs"], ["Refresh"]])
         today = day["sent"][1]["body"]["media"]["caption"]
         self.assertIn("5 AI sessions: 2 shipped, 1 partial, 1 done, 1 live", today)
-        self.assertIn("Live: Add dark mode &lt;to&gt; the settings page; Fix the GPX import", today)  # a title cannot break the markup
+        self.assertIn("<b>Live</b>\n· Add dark mode &lt;to&gt; the settings page\n· Fix the GPX import\n\n", today)  # a title cannot break the markup
         self.assertIn("Tasks: 17 to do, 1 in progress", today)
         self.assertIn("GitHub Actions: 42 of 2,000 free minutes (2%)", today)
         self.assertEqual(labels(day["sent"][1]["body"]["reply_markup"]), [["Overview", "ASUS", "Mac"], ["Live", "Tasks", "Handoffs"], ["Refresh"]])
@@ -1088,7 +1089,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(both["sent"][0]["body"]["caption"].splitlines()[1], "Needs a look: the session watcher stopped (Mac).")
         caption = one["sent"][0]["body"]["caption"].splitlines()
         self.assertEqual(caption[1], "Needs a look: 1 check failed in today's sessions.")
-        self.assertEqual(caption[3], "<b>Mac</b> quiet since 19:00 (2 h ago)")
+        self.assertEqual(caption[2:5], ["", "<b>ASUS</b> on, light load, 3 sessions, 1 live", "<b>Mac</b> quiet since 19:00 (2 h ago)"])
         self.assertEqual(computer["sent"][1]["body"]["media"]["caption"].splitlines()[1], "Quiet since 19:00 (2 h ago)")
         self.assertEqual(none["sent"][0]["body"]["caption"].splitlines()[1], "Every computer is quiet.")
 
@@ -1138,7 +1139,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(next_due["result"]["sent"], True)
         caption = next_due["sent"][0]["body"]["caption"].splitlines()
         self.assertEqual(caption[1], "Every computer is quiet.")
-        self.assertEqual(caption[2], "<b>ASUS</b> quiet since 11-13 19:00 (26 h ago)")
+        self.assertEqual(caption[2:4], ["", "<b>ASUS</b> quiet since 11-13 19:00 (26 h ago)"])
 
     def test_a_picture_telegram_refuses_does_not_cost_the_report(self):
         out = self.run_steps([
@@ -1177,7 +1178,7 @@ class WorkerTest(unittest.TestCase):
         out = self.run_steps([*TWO, message(42, "/today"), message(42, "/help"), message(42, "/nonsense"), message(666, "/help")])
         today, help_, other, stranger = out["results"][len(TWO):]
         self.assertTrue(today["sent"][0]["body"]["caption"].startswith("<b>Today · Fri 13 Nov</b>"))
-        self.assertIn("/status every computer at a glance", help_["sent"][0]["body"]["text"])
+        self.assertIn("/status · every computer at a glance\n/today · the day\n", help_["sent"][0]["body"]["text"])  # a command a line
         self.assertEqual(labels(help_["sent"][0]["body"]["reply_markup"]), [["Status", "Live", "Tasks", "Handoffs"], ["Run a command", "Turn alerts off"]])
         self.assertIn("cairn telegram allow ask do", help_["sent"][0]["body"]["text"])
         self.assertLess(len(help_["sent"][0]["body"]["text"]), 1200)
@@ -1234,6 +1235,7 @@ class WorkerTest(unittest.TestCase):
             "· Follow up &lt;Toyoplas&gt; approval",
             "· Monday recap",
             "· Check the contract",
+            "",
             "<b>Waiting for your tap</b> · 1 question",
             "· Send the reminder to the supplier?",
         ])
@@ -1535,6 +1537,120 @@ class WorkerTest(unittest.TestCase):
         out = self.run_steps([*TWO, *many])["results"][len(TWO):]
         self.assertEqual([result["status"] for result in out], [200] * 12 + [429])
         self.assertEqual(out[-1]["body"], {"error": "too_many_open"})
+
+    # What an AI app hands in as one paragraph, and the same words as the chat shows them.
+    WALL = ("GitHub free minutes: 1,394 of 2,000 used and it is day 10. At this pace they run out around the 14th. "
+            "Three repos use most of them, e.g. cairn with 610 minutes. The app builds can run less often without losing a release. What do I do?")
+    WALL_LAID_OUT = ("<b>GitHub free minutes: 1,394 of 2,000 used and it is day 10.</b>\n\n"
+                     "· At this pace they run out around the 14th.\n"
+                     "· Three repos use most of them, e.g. cairn with 610 minutes.\n"
+                     "· The app builds can run less often without losing a release.\n\n"
+                     "What do I do?")
+
+    def arranged(self, texts):
+        return self.page.evaluate("""async ([source, texts]) => {
+          const mod = await import(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+          return texts.map((text) => mod.arrange(text));
+        }""", [self.source, texts])
+
+    def test_a_long_paragraph_is_laid_out_and_short_words_go_as_they_came(self):
+        say = lambda text, **more: {"method": "POST", "path": "/say", "headers": MAC_AUTH, "body": {"text": text}, "now": LATER, **more}  # noqa: E731
+        out = self.run_steps([*TWO, say(self.WALL), say("Parked 3 tasks. 4 stay open."), say("3 < 4 & so on"),
+                              say(self.WALL, refuse="sendMessage", description="Bad Request: can't parse entities: unclosed tag"),
+                              say(self.WALL, refuse="sendMessage", description="Forbidden: bot was blocked by the user")])
+        wall, short, signs, unreadable, blocked = out["results"][len(TWO):]
+        self.assertEqual([call["method"] for call in wall["sent"]], ["sendMessage"])
+        self.assertEqual((wall["sent"][0]["body"]["text"], wall["sent"][0]["body"]["parse_mode"]), (self.WALL_LAID_OUT, "HTML"))
+        for plain, text in ((short, "Parked 3 tasks. 4 stay open."), (signs, "3 < 4 & so on")):  # nothing to lay out: not touched
+            self.assertEqual(plain["sent"][0]["body"]["text"], text)
+            self.assertNotIn("parse_mode", plain["sent"][0]["body"])
+        # Telegram cannot read the layout: the words go again as they came, so the layout never costs the message
+        first, second = (call["body"] for call in unreadable["sent"])
+        self.assertEqual((first["parse_mode"], second["text"]), ("HTML", self.WALL))
+        self.assertNotIn("parse_mode", second)
+        self.assertEqual(len(blocked["sent"]), 1)  # refused for another reason: asked once
+
+    def test_what_arranging_does_with_each_kind_of_words(self):
+        table = "| Repo | Minutes |\n|---|---|\n| cairn | 610 |\n| hone | 120 |"
+        fence = "Run this:\n```\ngit pull --ff-only <here>\n```"
+        own_lines = "Closed: the supplier follow-up.\nKept open: the contract, the recap.\nOpen tasks: 4."
+        quoted_long = "Mac did not fetch this.\n\u201c" + "tidy the desktop. " * 14 + "\u201d"
+        results = self.arranged([
+            "Three things changed: 1) the watcher restarts itself 2) the report names open tasks 3) a tap closes a question",
+            "## Shipped today\n- **Importer** for GPX files\n* Dark mode, see `settings.css`\n---\nMore at [the page](https://example.com/a?b=1).",
+            table, fence, own_lines, quoted_long, "Version 1.3.3 is out, see example.com for it. It is fine.", "", "  \n ",
+        ])
+        self.assertEqual(results[0], "Three things changed:\n1) the watcher restarts itself\n2) the report names open tasks\n3) a tap closes a question")
+        self.assertEqual(results[1], "<b>Shipped today</b>\n· <b>Importer</b> for GPX files\n· Dark mode, see <code>settings.css</code>\n\n"
+                                     'More at <a href="https://example.com/a?b=1">the page</a>.')
+        self.assertEqual(results[2], "<b>Repo · Minutes</b>\n· <b>cairn</b>: 610\n· <b>hone</b>: 120")
+        self.assertEqual(results[3], "Run this:\n<pre>git pull --ff-only &lt;here&gt;</pre>")
+        self.assertEqual(results[4:], ["", "", "", "", ""])  # lines of their own, a quotation, short words, nothing: as they came
+        found = self.page.evaluate("""async ([source, lines]) => {
+          const mod = await import(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+          return lines.map((line) => mod.sentences(line));
+        }""", [self.source, ["Version 1.3.3 is out, see example.com for it. It is fine.", "Use a tool, e.g. Wrangler, vs. the page. Now go! Really? Yes.",
+                             "\u6f0f\u6c14\u6d4b\u8bd5\u5df2\u5b8c\u6210\u3002\u7ed3\u679c\u5408\u683c\u3002", "one line. and a small letter after it"]])
+        self.assertEqual(found, [["Version 1.3.3 is out, see example.com for it.", "It is fine."],
+                                 ["Use a tool, e.g. Wrangler, vs. the page.", "Now go!", "Really?", "Yes."],
+                                 ["\u6f0f\u6c14\u6d4b\u8bd5\u5df2\u5b8c\u6210\u3002", "\u7ed3\u679c\u5408\u683c\u3002"],
+                                 ["one line. and a small letter after it"]])
+
+    def test_a_long_question_is_laid_out_and_the_computer_still_reads_it_as_it_was_asked(self):
+        asks = {"method": "GET", "path": "/asks", "headers": MAC_AUTH, "now": LATER}
+        press = button(42, "w:builds-1211:1", now=LATER, photo=False, message_id=500)
+        done = {"method": "POST", "path": "/asks/done", "headers": MAC_AUTH, "now": LATER, "body": {"id": "builds-1211", "text": "Left as it is."}}
+        out = self.run_steps([*TWO, self.ask(id="builds-1211", text=self.WALL, choices=("Run them less often", "Leave it", "idk, you decide")),
+                              asks, press, done, self.ask(id="builds-1211b", text=self.WALL, now=T0 + 2 * MINUTE), message(42, "/status", now=T0 + 5 * MINUTE)])
+        asked, held, pressed, closed, _, status = out["results"][len(TWO):]
+        question = asked["sent"][0]["body"]
+        self.assertEqual((question["text"], question["parse_mode"]), (self.WALL_LAID_OUT, "HTML"))
+        self.assertEqual(labels(question["reply_markup"]), [["Run them less often"], ["Leave it"], ["idk, you decide"]])
+        self.assertEqual(held["body"]["asks"][0]["text"], self.WALL)  # the layout is the chat's: what is kept is what was asked
+        shown = pressed["sent"][1]["body"]
+        self.assertEqual((shown["text"], shown["parse_mode"]), (self.WALL_LAID_OUT + "\n\nYou answered: Leave it", "HTML"))
+        self.assertEqual(closed["sent"][0]["body"]["text"], self.WALL_LAID_OUT + "\n\nYou answered: Leave it\nLeft as it is.")
+        # in the report it is one line: what it opens with, not its first 60 characters
+        self.assertIn("· GitHub free minutes: 1,394 of 2,000 used and it is day 10.", status["sent"][0]["body"]["caption"].splitlines())
+
+    def test_a_long_question_that_opens_long_is_cut_between_words_in_the_report(self):
+        text = "Shall I move the weekly build of every app from the night of each day to the night of each Sunday only?"
+        out = self.run_steps([*TWO, self.ask(text=text, now=T0 + 2 * MINUTE), message(42, "/status", now=T0 + 5 * MINUTE)])
+        lines = out["results"][-1]["sent"][0]["body"]["caption"].splitlines()
+        self.assertEqual(lines[lines.index("<b>Waiting for your tap</b> · 1 question") + 1], "· Shall I move the weekly build of every app from the night\u2026")  # 60 characters, the dots among them
+
+    def test_an_answer_written_in_markdown_is_shown_as_what_it_meant_and_what_a_command_printed_is_not_touched(self):
+        answer = "## Shipped today\n- **Importer** for GPX files\n- Dark mode, see `settings.css`\n\n| Repo | Minutes |\n|---|---|\n| cairn | 610 |"
+        flow = self.run_flow([*ABLE, said(42, "what did I ship today?", 70)], lambda found: [moved("done", found, ok=True, text=answer)])
+        body = flow[0]["sent"][0]["body"]
+        self.assertEqual(body["text"], "Mac:\n\n<b>Shipped today</b>\n· <b>Importer</b> for GPX files\n· Dark mode, see <code>settings.css</code>\n\n"
+                                       "<b>Repo · Minutes</b>\n· <b>cairn</b>: 610")
+        self.assertEqual((body["parse_mode"], body["reply_parameters"]["message_id"]), ("HTML", 70))
+        printed = "- pulled cairn\n- pulled `hone`\n" + "Already up to date. " * 12
+        ran = self.run_flow([*ABLE, said(42, "/run", 90), button(42, f"a:{MAC_ID}:sync", photo=False, now=LATER)],
+                            lambda found: [moved("done", found, ok=True, text=printed)])
+        self.assertEqual(ran[0]["sent"][0]["body"]["text"], "Mac ran sync:\n" + printed.strip())
+        self.assertNotIn("parse_mode", ran[0]["sent"][0]["body"])
+
+    def test_several_things_that_need_a_look_are_a_list(self):
+        both = ["the session watcher stopped", "the brain has work that is not on GitHub yet"]
+        out = self.run_steps([*TWO, hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, now=T0 + 10 * MINUTE, problems=both),
+                              message(42, "/status", now=T0 + 11 * MINUTE), button(42, "v:" + MAC_ID, now=T0 + 11 * MINUTE)])
+        alert, status, computer = out["results"][len(TWO):]
+        told = alert["sent"][0]["body"]
+        self.assertEqual((told["text"], told["parse_mode"]),
+                         ("<b>Needs a look</b>\n· the session watcher stopped (Mac)\n· the brain has work that is not on GitHub yet (Mac)", "HTML"))
+        self.assertEqual(status["sent"][0]["body"]["caption"].splitlines()[:7], [
+            "<b>Cairn · Fri 13 Nov</b>",
+            "",
+            "<b>Needs a look</b>",
+            "· the session watcher stopped (Mac)",
+            "· the brain has work that is not on GitHub yet (Mac)",
+            "",
+            "<b>ASUS</b> on, light load, 3 sessions, 1 live",
+        ])
+        own = computer["sent"][1]["body"]["media"]["caption"]
+        self.assertIn("\n\n<b>Needs a look</b>\n· the session watcher stopped\n· the brain has work that is not on GitHub yet", own)
 
     def test_what_the_computers_say_by_themselves_stops_at_forty_a_day(self):
         say = lambda number, now=LATER: {"method": "POST", "path": "/say", "headers": MAC_AUTH, "body": {"text": f"line {number}"}, "now": now}  # noqa: E731

@@ -119,6 +119,16 @@ changed in the chat until a computer closed the question with `told`. A question
 of 28 characters; twelve can be open at a time, and one nobody closed is forgotten after a week. The
 computers say and ask forty times a day at most, all together, so a program that went wrong cannot
 fill the chat. Anything that looks like a key is taken out of the words before they leave the computer.
+
+**What is said is laid out for a phone** (build 136). A long paragraph, said or asked, is sent with its
+first sentence alone and in bold, each further sentence a line of its own, and the question it ends on
+by itself. An answer written in Markdown is shown as what it meant: headings in bold, lists as lists, a
+table as a list under its headings, code as code. The Worker does this (`arrange` in
+`cairn-telegram.js`), so a program writes plain sentences and needs no layout of its own. Short words,
+words that already have their lines, and what a listed command printed go as they came; nothing is
+reworded or left out, and `cairn telegram answers` still gives the question as it was asked. If
+Telegram cannot read the layout, the same words are sent again as they came.
+
 What it does not do: a press starts nothing by itself. It waits on the Worker until the program that
 asked reads it, so a question from a program that has ended is answered to nobody.
 
