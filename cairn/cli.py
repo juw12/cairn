@@ -1032,6 +1032,11 @@ def cmd_telegram(brain: Brain, args) -> int:
             print("Forgot the bot: nothing more is sent." if telegram.off() else "No bot was connected.")
             return 0
         if action == "say":
+            if telegram.is_question(" ".join([args.token or "", *args.rest])):
+                print("These words end in a question. A question is asked, so that one press on a button answers it:\n"
+                      '  cairn telegram ask "..." --choice "Do it | what happens then" --choice "Leave it | what happens then"\n'
+                      "Without --choice the buttons are Yes and No. Nothing was sent.", file=sys.stderr)
+                return 2
             telegram.say(" ".join([args.token or "", *args.rest]), quiet=args.quiet)
             print("Said in your Telegram chat.")
             return 0
@@ -1239,7 +1244,8 @@ def build_parser() -> argparse.ArgumentParser:
     telegram_parser.add_argument("--worker", default="", help="setup, join: the Worker's address, https://cairn-telegram.<you>.workers.dev")
     telegram_parser.add_argument("--key", default="", help="setup: the CAIRN_KEY secret the Worker was deployed with")
     telegram_parser.add_argument("--hour", type=int, default=None, help="setup: hour of the daily report, 0-23 (default 21)")
-    telegram_parser.add_argument("--choice", action="append", help="ask: the word on a button (up to 28 characters); give it once for each button")
+    telegram_parser.add_argument("--choice", action="append", help="ask: the word on a button (up to 28 characters), once for each button. "
+                                      "\"Word | what pressing it does\" also says that under the question. None given: Yes and No")
     telegram_parser.add_argument("--id", default="", help="ask: a name for the question (a-z, 0-9, -); without it one is made of the words")
     telegram_parser.add_argument("--wait", type=int, default=0, help="ask, answer: wait this many seconds for a press on a button")
     telegram_parser.add_argument("--no-idk", action="store_true", help="ask: leave out the button \"idk, you decide\"")

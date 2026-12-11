@@ -480,6 +480,7 @@ cairn telegram show                # print the report here, send nothing
 cairn telegram send                # send it now
 cairn telegram say "..."           # an agent says one thing in the chat: what it decided, what it finished
 cairn telegram ask "..." --choice Yes --choice No   # or asks you there: one press answers, "idk, you decide" leaves it to the agent
+cairn telegram ask "..." --choice "Send it | the mail goes today" --choice "Not yet | the draft stays"   # and says under the question what each button does
 cairn telegram status              # what is connected
 cairn telegram off                 # forget the bot
 ```
