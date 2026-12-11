@@ -98,18 +98,22 @@ export const PROFILE = {
 const HELP =
   "<b>Cairn's status</b>\n" +
   "One report a day, and these any time:\n" +
-  "/status every computer at a glance\n" +
-  "/today the day · /live sessions running · /tasks · /handoffs between the computers\n" +
+  "/status · every computer at a glance\n" +
+  "/today · the day\n" +
+  "/live · sessions running\n" +
+  "/tasks · what is open\n" +
+  "/handoffs · between the computers\n" +
   "\n" +
   "<b>Ask and tell</b>\n" +
-  "Write a question (or /ask ...) and a computer that is on answers it from the brain. Begin with its name to pick one: " +
-  "<code>mac what is still open</code>.\n" +
-  "Write an order (<code>pull the repos</code>) and it is offered with a Run button; /do ... says it is one. " +
-  "/run starts a command you listed on a computer.\n" +
-  "A computer takes these only once <code>cairn telegram allow ask do</code> was run on it.\n" +
+  "· A question: write it (or /ask ...) and a computer that is on answers it from the brain.\n" +
+  "· To pick the computer, begin with its name: <code>mac what is still open</code>\n" +
+  "· An order: write it (<code>pull the repos</code>) and it is offered with a Run button. /do ... says it is one.\n" +
+  "· /run starts a command you listed on a computer.\n" +
+  "· A computer takes these only once <code>cairn telegram allow ask do</code> was run on it.\n" +
   "\n" +
-  "/alerts off stops the message that comes when something new needs a look.\n" +
-  "A computer is shown as quiet when it has not reported for over an hour: off, asleep or Cairn closed.";
+  "<b>Alerts</b>\n" +
+  "· /alerts off stops the message that comes when something new needs a look.\n" +
+  "· A computer is shown as quiet when it has not reported for over an hour: off, asleep or Cairn closed.";
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -142,13 +146,23 @@ async function load(env, key) {
 
 const save = (env, key, value) => env.STORE.put(key, JSON.stringify(value));
 
-async function telegram(fetchImpl, token, method, body) {
-  const response = await fetchImpl(`${TELEGRAM}/bot${token}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  return response.json().catch(() => ({ ok: false }));
+// Words on their way to the chat are laid out first (arrange, below), unless the caller made them HTML
+// itself or says they go as they are. Telegram refusing the laid-out words costs the layout, never the
+// message: they are sent again as they came.
+async function telegram(fetchImpl, token, method, body, asItIs = false) {
+  const post = async (payload) => {
+    const response = await fetchImpl(`${TELEGRAM}/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return response.json().catch(() => ({ ok: false }));
+  };
+  const plain = (method === "sendMessage" || method === "editMessageText") && !body.parse_mode && typeof body.text === "string";
+  const html = plain && !asItIs ? arrange(body.text) : "";
+  if (!html) return post(body);
+  const answer = await post({ ...body, text: html, parse_mode: "HTML" });
+  return answer.ok || !/pars|entit|too long/i.test(String(answer.description || "")) ? answer : post(body);
 }
 
 // The same call with a file in it: fields are sent as a form, objects in them as JSON text.
@@ -196,6 +210,139 @@ const capital = (text) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 
 export function slug(name) {
   return words(name, 60).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+}
+
+// ---------------------------------------------------------------- arranging what is said
+//
+// What a program or an AI app hands in is often one long paragraph, or Markdown, and Telegram shows it
+// as it came: a wall of words, with every ** and | left in. Before such words are sent they are laid
+// out for a phone. A long paragraph: its first sentence alone and in bold, each further sentence a line
+// of its own, a question at the end asked by itself. Markdown: what it meant (bold, code, a list; a
+// table as a list). Short words, and words that have their lines already, are sent as they came.
+
+const LONG = 200; // a paragraph longer than this, of two sentences or more, is laid out
+const LEAD = 120; // a first sentence up to this long is set in bold
+const DOT = "\u00b7 "; // begins one item of a list, as in the daily report
+const NOT_AN_END = /(?:^|[\s(])(?:e\.g|i\.e|vs|etc|approx|incl|fig|cf|mr|mrs|ms|dr)\.$/i;
+
+// The sentences of one paragraph. A full stop ends one only before a space and then a capital or a
+// digit, so 1.3.3, example.com and "e.g. this" stay whole.
+export function sentences(text) {
+  const found = [];
+  const end = /[.!?]+["'\u201d\u2019)\]]*\s+(?=["'\u201c\u2018(\[]?[A-Z0-9\u00c0-\u00de])|[\u3002\uff01\uff1f]+\s*/g;
+  let from = 0;
+  for (let hit = end.exec(text); hit; hit = end.exec(text)) {
+    const upTo = hit.index + hit[0].length;
+    const sentence = text.slice(from, upTo).trim();
+    if (NOT_AN_END.test(sentence)) continue;
+    found.push(sentence);
+    from = upTo;
+  }
+  const rest = text.slice(from).trim();
+  if (rest) found.push(rest);
+  return found;
+}
+
+const unmarked = (text) => text.replace(/\*\*|`/g, "");
+
+// The marks inside a line: `code`, **bold** and [a link](https://...). The rest is shown as written.
+function inline(text) {
+  return text
+    .split(/(`[^`\n]+`)/)
+    .map((piece) => {
+      if (/^`[^`\n]+`$/.test(piece)) return `<code>${escapeHtml(piece.slice(1, -1))}</code>`;
+      return escapeHtml(piece)
+        .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+        .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)"]+)\)/g, '<a href="$2">$1</a>');
+    })
+    .join("");
+}
+
+// "Three things: 1) this 2) that 3) the other", written in one line: each number begins a line.
+function numbered(line) {
+  const cuts = [];
+  for (const mark of line.matchAll(/(^|\s)\(?(\d{1,2})\)\s+(?=\S)/g)) {
+    if (Number(mark[2]) === cuts.length + 1) cuts.push(mark.index + mark[1].length);
+  }
+  if (cuts.length < 2) return [line];
+  const parts = cuts.map((cut, at) => line.slice(cut, cuts[at + 1]).trim());
+  return [line.slice(0, cuts[0]).trim(), ...parts].filter(Boolean);
+}
+
+// One long paragraph, laid out: what it opens with, what follows as a list, and the question it ends on.
+function laidOut(paragraph) {
+  const rest = sentences(paragraph);
+  if (rest.length < 2) return inline(paragraph);
+  const question = /[?\uff1f]["'\u201d\u2019)\]]*$/.test(rest[rest.length - 1]) ? rest.pop() : "";
+  const first = rest.shift();
+  const label = /^([^:.!?]{2,40}):\s/.exec(first);
+  const blocks = [];
+  if (unmarked(first).length <= LEAD) blocks.push(`<b>${escapeHtml(unmarked(first))}</b>`);
+  else blocks.push(label ? `<b>${escapeHtml(unmarked(label[1]))}:</b> ${inline(first.slice(label[0].length))}` : inline(first));
+  if (rest.length) blocks.push(rest.length > 1 ? rest.map((sentence) => DOT + inline(sentence)).join("\n") : inline(rest[0]));
+  if (question) blocks.push(inline(question));
+  return blocks.join("\n\n");
+}
+
+// The words as HTML for Telegram, laid out; "" when they are fine as they came.
+export function arrange(said) {
+  const text = String(said).replace(/\r\n?/g, "\n").trim();
+  const out = [];
+  let fence = null; // the lines of a ``` block that is open
+  let table = false; // the row before this one was a row of a table
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd();
+    if (/^\s*```/.test(line)) {
+      if (fence !== null) out.push(`<pre>${escapeHtml(fence.join("\n"))}</pre>`);
+      fence = fence === null ? [] : null;
+      continue;
+    }
+    if (fence !== null) {
+      fence.push(line);
+      continue;
+    }
+    const row = /^\s*\|(.+)\|\s*$/.exec(line);
+    if (row) {
+      const cells = row[1].split("|").map((cell) => escapeHtml(unmarked(cell.trim())));
+      if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue; // the rule under the headings
+      if (!table) out.push("", `<b>${cells.filter(Boolean).join(" \u00b7 ")}</b>`);
+      else out.push(DOT + `<b>${cells[0]}</b>` + (cells.length > 1 ? ": " + cells.slice(1).filter(Boolean).join(", ") : ""));
+      table = true;
+      continue;
+    }
+    table = false;
+    const heading = /^\s{0,3}#{1,6}\s+(.+?)[\s#]*$/.exec(line);
+    const bullet = /^(\s*)[-*+]\s+(.*)$/.exec(line);
+    const parts = numbered(line);
+    if (heading) out.push("", `<b>${escapeHtml(unmarked(heading[1]))}</b>`);
+    else if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) out.push("");
+    else if (bullet) out.push(" ".repeat(Math.min(bullet[1].length, 4)) + DOT + inline(bullet[2]));
+    else if (parts.length > 1) out.push(...parts.map(inline));
+    else if (line.length > LONG && !/^\s*(?:\d{1,2}[.)]\s|[\u00b7\u2022\u201c])/.test(line)) out.push("", laidOut(line.trim()), "");
+    else out.push(inline(line));
+  }
+  if (fence !== null) out.push(`<pre>${escapeHtml(fence.join("\n"))}</pre>`);
+  const html = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return html === escapeHtml(text) ? "" : html;
+}
+
+// Several things at once are a list, one under the other with room around it; one thing alone stays a
+// sentence. Lines of HTML, for a caption.
+function listed(label, items, end = "") {
+  if (items.length < 2) return [escapeHtml(`${label}: ${items.join("")}${end}`)];
+  return ["", `<b>${escapeHtml(label)}</b>`, ...items.map((item) => DOT + escapeHtml(item)), ""];
+}
+
+const joined = (lines) => lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+
+// What a question opens with, or as many whole words of it as fit: its one line in the daily report.
+function brief(text, limit) {
+  const whole = words(text, 2000);
+  const first = sentences(whole)[0] || "";
+  if (first.length <= limit) return first;
+  const cut = whole.slice(0, limit - 1);
+  const space = cut.lastIndexOf(" ");
+  return (space > limit / 2 ? cut.slice(0, space) : cut).trimEnd() + "\u2026";
 }
 
 // ---------------------------------------------------------------- what is held: the computers and their statuses
@@ -303,14 +450,16 @@ function dayWords(shared) {
 // ---------------------------------------------------------------- the few lines under a picture
 
 export function captionAll(model) {
-  const lines = [`<b>Cairn${model.date ? " · " + escapeHtml(model.date) : ""}</b>`, escapeHtml(model.verdict.text)];
+  const verdict = model.verdict.kind === "look" ? listed("Needs a look", model.problems, ".") : [escapeHtml(model.verdict.text)];
+  const lines = [`<b>Cairn${model.date ? " · " + escapeHtml(model.date) : ""}</b>`, ...verdict, ""];
   for (const pc of model.pcs) {
     const bits = [stateWords(pc, model.now)];
     if (pc.state === "on" || pc.state === "idle") bits.push(loadWords(pc), sessionWords(pc));
     lines.push(`<b>${escapeHtml(pc.short)}</b> ${escapeHtml(bits.filter(Boolean).join(", "))}`);
   }
   if (model.newest) lines.push(`<b>Today</b> ${escapeHtml(dayWords(model.shared))}`);
-  return [...lines, ...openLines(model, CAPTION - lines.join("\n").length)].join("\n").slice(0, CAPTION);
+  const head = joined(lines);
+  return joined([head, ...openLines(model, CAPTION - head.length)]).slice(0, CAPTION);
 }
 
 // The open tasks by name, in progress first. They are the brain's, which every computer shares, so the
@@ -339,19 +488,20 @@ function openLines(model, room) {
     left -= line.length + 1;
     return true;
   };
+  const begin = (heading) => add("") && add(heading); // a block stands apart from what is above it
   const open = openTasks(model);
-  if (open.titles.length && add(`<b>Open</b> · ${plural(open.total, "task")}`)) {
+  if (open.titles.length && begin(`<b>Open</b> · ${plural(open.total, "task")}`)) {
     let shown = 0;
     for (const title of open.titles) {
-      if (!add("\u00b7 " + escapeHtml(title))) break;
+      if (!add(DOT + escapeHtml(title))) break;
       shown += 1;
     }
     if (open.total > shown) lines.push(`+${open.total - shown} more: /tasks`);
   }
   const waiting = Array.isArray(model.untapped) ? model.untapped : [];
-  if (waiting.length && add(`<b>Waiting for your tap</b> · ${plural(waiting.length, "question")}`)) {
+  if (waiting.length && begin(`<b>Waiting for your tap</b> · ${plural(waiting.length, "question")}`)) {
     for (const text of waiting) {
-      if (!add("\u00b7 " + escapeHtml(words(text, 60)))) break;
+      if (!add(DOT + escapeHtml(brief(text, 60)))) break;
     }
   }
   return lines;
@@ -406,9 +556,9 @@ export function captionPc(model, pc) {
     if (cairn.length) lines.push(escapeHtml(cairn.join(" · ")));
     lines.push(escapeHtml(capital(sessionWords(pc))));
     const own = Array.isArray(pc.facts.problems) ? pc.facts.problems : [];
-    if (own.length && pc.state !== "quiet") lines.push(escapeHtml("Needs a look: " + own.map((problem) => words(problem, 120)).join("; ") + "."));
+    if (own.length && pc.state !== "quiet") lines.push(...listed("Needs a look", own.map((problem) => words(problem, 120)), "."));
   }
-  return lines.join("\n").slice(0, 1000);
+  return joined(lines).slice(0, 1000);
 }
 
 export function captionDay(model) {
@@ -429,13 +579,15 @@ export function captionDay(model) {
     lines.push("No AI sessions today.");
   }
   const live = Array.isArray(shared.live) ? shared.live.map((title) => words(title, 70)).filter(Boolean) : [];
-  if (live.length) lines.push(escapeHtml("Live: " + live.join("; ") + (count(shared.liveMore) ? ` (+${count(shared.liveMore)} more)` : "")));
+  const more = count(shared.liveMore);
+  if (live.length > 1) lines.push(...listed("Live", live).slice(0, -1), ...(more ? [`+${more} more`] : []), "");
+  else if (live.length) lines.push(...listed("Live", live, more ? ` (+${more} more)` : ""));
   if (count(tasks.todo) || count(tasks.doing)) lines.push(escapeHtml(`Tasks: ${count(tasks.todo)} to do, ${count(tasks.doing)} in progress`));
   if (github.used !== undefined && github.used !== null) {
     lines.push(escapeHtml(`GitHub Actions: ${count(github.used).toLocaleString("en-US")} of ${count(github.limit).toLocaleString("en-US")} free minutes (${count(github.pct)}%)`));
   }
   if (model.newest && model.newest.state === "quiet") lines.push(escapeHtml(`Last heard ${model.newest.when}: nothing newer until a computer reports.`));
-  return lines.join("\n").slice(0, 1000);
+  return joined(lines).slice(0, 1000);
 }
 
 // What the three lists hold, for their pictures and their lines alike: {title, side, items, empty}.
@@ -1557,12 +1709,13 @@ async function jobMove(request, env, who, fetchImpl, now, done) {
   if (whole.length > MAX_TEXT) pieces.push(whole.slice(MAX_TEXT, 2 * MAX_TEXT) + (whole.length > 2 * MAX_TEXT ? `\n\u2026 (${whole.length - 2 * MAX_TEXT} more characters were cut)` : ""));
   let sent = true;
   for (const piece of pieces) {
-    const answer = await telegram(fetchImpl, bot.token, "sendMessage", {
-      chat_id: chat.id,
-      text: piece,
-      reply_parameters: { message_id: job.ask, allow_sending_without_reply: true },
-      disable_web_page_preview: true,
-    });
+    const answer = await telegram(
+      fetchImpl,
+      bot.token,
+      "sendMessage",
+      { chat_id: chat.id, text: piece, reply_parameters: { message_id: job.ask, allow_sending_without_reply: true }, disable_web_page_preview: true },
+      job.kind === "run", // what a command printed has its own lines
+    );
     sent = sent && Boolean(answer.ok);
   }
   return json({ ok: sent });
@@ -1608,7 +1761,8 @@ async function alert(env, fetchImpl, now, short, facts, several) {
   if (bot && chat && times.length < ALERTS_A_DAY) {
     const answer = await telegram(fetchImpl, bot.token, "sendMessage", {
       chat_id: chat.id,
-      text: "Needs a look: " + fresh.join("; ") + ".",
+      text: joined(listed("Needs a look", fresh, ".")),
+      parse_mode: "HTML",
       reply_markup: { inline_keyboard: [[{ text: "Overview", callback_data: "v:all" }, { text: "Turn alerts off", callback_data: "p:off" }]] },
     });
     sent = Boolean(answer.ok);

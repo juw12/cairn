@@ -2,6 +2,17 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 136,
+      "date": "2026-12-11",
+      "title": "What the Telegram bot says is laid out, not one block of words",
+      "changes": [
+        "A long paragraph that a program or an AI app says or asks in the chat (cairn telegram say, cairn telegram ask) is laid out before it is sent: its first sentence alone and in bold, each further sentence a line of its own, and the question it ends on asked by itself. Why: such words came as one block of four or five sentences, and the question was at the end of it. The Worker does it, so it holds for every computer and every program without a change on them (#143)",
+        "An answer from a computer's AI app that is written in Markdown is shown as what it meant: a heading in bold, a list as a list, a table as a list under its headings, code as code. Before, every **, # and | was shown as typed. \"1) this 2) that 3) the other\" written in one line gets a line for each number (#143)",
+        "Several things at once are a list, one under the other: what needs a look (in the alert, the overview and a computer's view) and the live sessions under Today were joined with \"; \" in one line. One thing alone stays a sentence. The overview has an empty line before the computers, before Open and before Waiting for your tap. A waiting question is named there by what it opens with, or cut between two words, not after 60 characters. /help gives each command a line (#143)",
+        "What it does not do: short words, and words that already have their lines, go exactly as they came. What a listed command printed (/run) is not touched. Nothing is reworded, shortened or left out, and a computer still reads a question as it was asked. If Telegram cannot read the layout, the same words go as they came, so the layout never costs a message. A paragraph in Chinese is laid out only above 200 characters, as any other (#143)"
+      ]
+    },
+    {
       "build": 135,
       "date": "2026-12-10",
       "title": "Build 134's note corrected: the status is checked every minute, sent at most every 10",

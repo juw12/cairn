@@ -3,6 +3,13 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 136 (2026-12-11): What the Telegram bot says is laid out, not one block of words
+
+- A long paragraph that a program or an AI app says or asks in the chat (cairn telegram say, cairn telegram ask) is laid out before it is sent: its first sentence alone and in bold, each further sentence a line of its own, and the question it ends on asked by itself. Why: such words came as one block of four or five sentences, and the question was at the end of it. The Worker does it, so it holds for every computer and every program without a change on them ([#143](https://github.com/juw12/cairn/pull/143))
+- An answer from a computer's AI app that is written in Markdown is shown as what it meant: a heading in bold, a list as a list, a table as a list under its headings, code as code. Before, every **, # and | was shown as typed. "1) this 2) that 3) the other" written in one line gets a line for each number ([#143](https://github.com/juw12/cairn/pull/143))
+- Several things at once are a list, one under the other: what needs a look (in the alert, the overview and a computer's view) and the live sessions under Today were joined with "; " in one line. One thing alone stays a sentence. The overview has an empty line before the computers, before Open and before Waiting for your tap. A waiting question is named there by what it opens with, or cut between two words, not after 60 characters. /help gives each command a line ([#143](https://github.com/juw12/cairn/pull/143))
+- What it does not do: short words, and words that already have their lines, go exactly as they came. What a listed command printed (/run) is not touched. Nothing is reworded, shortened or left out, and a computer still reads a question as it was asked. If Telegram cannot read the layout, the same words go as they came, so the layout never costs a message. A paragraph in Chinese is laid out only above 200 characters, as any other ([#143](https://github.com/juw12/cairn/pull/143))
+
 ## Build 135 (2026-12-10): Build 134's note corrected: the status is checked every minute, sent at most every 10
 
 - Build 134 said the Telegram status goes every minute. It does not: the watcher checks every minute whether one is due, and a changed status is sent at most every 10 minutes (an unchanged one every 30). Measured on the ASUS with the app closed: sent at 15:22:03 and next at 15:33:01, 10 min 58 s apart. Before build 134 the 10 to 15 minutes of a pass came on top. The note of build 134 and the comments in the code now say this; nothing else changed ([#142](https://github.com/juw12/cairn/pull/142))
