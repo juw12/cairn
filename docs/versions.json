@@ -2,6 +2,17 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 138,
+      "date": "2026-12-11",
+      "title": "An answer no button says can be typed in the Telegram chat",
+      "changes": [
+        "Every question from the bot has one more button, Type my answer. Press it, and the next message you send in the chat is the answer, in your own words. The bot says \"Got it: ...\" and the question shows \"You answered:\" with your words. Why: when none of the buttons fit, the only ways out were \"idk, you decide\" or going back to the computer (#145)",
+        "A reply to the question's message answers it too, without pressing anything. Before, such a reply went to a computer's AI app as a new question (#145)",
+        "The computer reads typed words as it reads a button: cairn telegram answer prints them. It also says that they were typed and are not one of the buttons, and cairn telegram answers marks them \"(typed)\", so a program does only what the words clearly say (#145)",
+        "What it does not do: the buttons stay, and one tap is still enough for every question. After Type my answer the bot waits half an hour for the words; a command such as /status is still a command in that time, and Back to the buttons undoes the press. Typed words have up to 500 characters. A question asked before this build gets the button only when its buttons are shown again (#145)"
+      ]
+    },
+    {
       "build": 137,
       "date": "2026-12-11",
       "title": "Every question from the Telegram bot is one press to answer",

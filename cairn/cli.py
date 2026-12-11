@@ -1051,6 +1051,8 @@ def cmd_telegram(brain: Brain, args) -> int:
                 print(f"No button was pressed within {args.wait} seconds. Later: cairn telegram answer {asked['id']}", file=sys.stderr)
                 return telegram.NO_ANSWER_YET
             print(word)
+            if word not in asked["choices"]:
+                print(telegram.TYPED_NOTE, file=sys.stderr)
             return 0
         if action == "answer":
             if not args.token:
@@ -1061,12 +1063,14 @@ def cmd_telegram(brain: Brain, args) -> int:
                 print("No button was pressed yet.", file=sys.stderr)
                 return telegram.NO_ANSWER_YET
             print(word)
+            if telegram.typed(args.token):
+                print(telegram.TYPED_NOTE, file=sys.stderr)
             return 0
         if action == "answers":
             found = telegram.answers()
             for entry in found:
                 first = str(entry.get("text") or "").splitlines()[0][:70] if entry.get("text") else ""
-                print(f"  {entry.get('id')}: {entry.get('answer') or '(no answer yet)'}  |  {first}")
+                print(f"  {entry.get('id')}: {entry.get('answer') or '(no answer yet)'}{' (typed)' if entry.get('typed') else ''}  |  {first}")
             if not found:
                 print("No question is open.")
             return 0
