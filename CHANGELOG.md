@@ -3,6 +3,13 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 137 (2026-12-11): Every question from the Telegram bot is one press to answer
+
+- A choice can say what pressing it does: --choice "Send it now | the mail goes out today". The chat shows it under the question as "1 · Send it now: the mail goes out today", and the button reads "1 · Send it now", so the number under the question is the number on the button. Why: a button of 28 characters often could not say what it would start, and the explanation sat somewhere in the paragraph above ([#144](https://github.com/juw12/cairn/pull/144))
+- A question that came without choices gets Yes and No (it had only "idk, you decide"). cairn telegram say refuses words that end in a question mark and names cairn telegram ask, so a program cannot put a question in the chat with nothing to press ([#144](https://github.com/juw12/cairn/pull/144))
+- A press is confirmed right away with a few words on the screen, "Got it: Send it now". Before, the press showed nothing until the message changed. The message then shows "You answered:" in bold with the choice, and Change my answer brings the buttons and their explanations back ([#144](https://github.com/juw12/cairn/pull/144))
+- What it does not do: an answer cannot be typed, it is one of the buttons. A question that was said before this build keeps the look it had. A computer still reads the plain word that was on the button, without its number, so nothing changes for a program that asks. Buttons stay one under the other, and "idk, you decide" stays on every question ([#144](https://github.com/juw12/cairn/pull/144))
+
 ## Build 136 (2026-12-11): What the Telegram bot says is laid out, not one block of words
 
 - A long paragraph that a program or an AI app says or asks in the chat (cairn telegram say, cairn telegram ask) is laid out before it is sent: its first sentence alone and in bold, each further sentence a line of its own, and the question it ends on asked by itself. Why: such words came as one block of four or five sentences, and the question was at the end of it. The Worker does it, so it holds for every computer and every program without a change on them ([#143](https://github.com/juw12/cairn/pull/143))

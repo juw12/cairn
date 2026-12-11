@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import contextlib
 import hashlib
+import io
 import json
 import os
 import sys
@@ -14,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cairn import handoff, machine, relay, runner, telegram, watch
+from cairn import cli, handoff, machine, relay, runner, telegram, watch
 from cairn.brain import Brain
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -632,7 +634,34 @@ class TalkTest(unittest.TestCase):
         self.assertEqual(bare["choices"], ["Yes", "No"])
         self.assertRegex(bare["id"], r"^q-[0-9a-f]{12}$")
         self.assertEqual(telegram.ask("Go on?", ["Yes", "No"], idk=False, call=worker)["id"], bare["id"])  # the same words are the same question
-        self.assertEqual(telegram.ask("Decide for me?", [], call=worker)["choices"], ["idk, you decide"])
+
+    def test_a_question_without_choices_is_yes_or_no_and_a_choice_can_say_what_pressing_it_does(self):
+        worker = FakeWorker({"/ask": (200, {"ok": True, "asked": True})})
+        self.assertEqual(telegram.ask("Go on?", [], call=worker)["choices"], ["Yes", "No", "idk, you decide"])
+        self.assertEqual(telegram.ask("Go on?", [], idk=False, call=worker)["choices"], ["Yes", "No"])
+        self.assertNotIn("notes", worker.calls[0][2])  # nothing more goes to the Worker than before
+        asked = telegram.ask("Send the reminder now?", ["Send it now | the mail goes out today", "Not yet  |  the draft stays, " + TOKEN], id="reminder", call=worker)
+        self.assertEqual(asked, {"id": "reminder", "asked": True, "choices": ["Send it now", "Not yet", "idk, you decide"]})
+        self.assertEqual(worker.calls[-1][2], {"id": "reminder", "text": "Send the reminder now?", "choices": ["Send it now", "Not yet", "idk, you decide"],
+                                               "notes": ["the mail goes out today", "the draft stays, (hidden)", ""]})
+        telegram.ask("Go on?", ["Yes | " + "x" * 200, "No"], call=worker)
+        self.assertEqual([len(note) for note in worker.calls[-1][2]["notes"]], [120, 0, 0])
+        one = telegram.ask("Go on?", ["Yes | it runs tonight", "No"], call=worker)["id"]
+        self.assertNotEqual(one, telegram.ask("Go on?", ["Yes | it runs now", "No"], call=worker)["id"])  # other words under it: another question
+        with self.assertRaises(telegram.TelegramError):
+            telegram.ask("Go on?", ["x" * 29 + " | too long a word for a button"], call=worker)
+
+    def test_words_that_end_in_a_question_are_not_said_but_asked(self):
+        for words in ("Shall I send it?", "Send it? ", 'He wrote "now?"', "**Send it?**", "\u9001\u4fe1\u3057\u307e\u3059\u304b\uff1f"):
+            self.assertTrue(telegram.is_question(words), words)
+        for words in ("Sent.", "Why? Because the build failed.", "See https://example.com/?page=2 for more.", ""):
+            self.assertFalse(telegram.is_question(words), words)
+        said, errors = [], io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(telegram, "say", lambda *args, **more: said.append(args)), contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            refused = cli.main(["--root", tmp, "telegram", "say", "Shall", "I", "send", "it?"])
+            fine = cli.main(["--root", tmp, "telegram", "say", "Sent it.", "--quiet"])
+        self.assertEqual((refused, fine, len(said)), (2, 0, 1))
+        self.assertIn("cairn telegram ask", errors.getvalue())
 
     def test_a_question_the_worker_would_refuse_is_refused_here(self):
         worker = FakeWorker()
@@ -1489,7 +1518,7 @@ class WorkerTest(unittest.TestCase):
         out = self.run_steps([*TWO, self.ask(), asks, press("1", chat=7), asks, press("1"), asks, press("c"), asks, press("2"), asks, done, asks, press("0"), done])
         asked, before, stranger, still, skip, after, change, none, idk, last, closed, empty, late, twice = out["results"][len(TWO):]
         question = asked["sent"][0]["body"]
-        self.assertEqual((asked["body"], question["chat_id"], question["text"]), ({"ok": True, "asked": True}, 42, "Send the reminder to the supplier?"))
+        self.assertEqual((asked["body"], question["chat_id"], question["text"]), ({"ok": True, "asked": True}, 42, "Send the reminder to the supplier?"))  # no word on what a button does: as it was
         self.assertEqual(labels(question["reply_markup"]), [["Send"], ["Skip"], ["idk, you decide"]])
         self.assertEqual([row[0]["callback_data"] for row in question["reply_markup"]["inline_keyboard"]], ["w:send-reminder:0", "w:send-reminder:1", "w:send-reminder:2"])
         self.assertEqual(before["body"]["asks"], [{"id": "send-reminder", "text": "Send the reminder to the supplier?", "choices": ["Send", "Skip", "idk, you decide"],
@@ -1497,17 +1526,18 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual((stranger["sent"], still["body"]["asks"][0]["answer"]), ([], None))  # only the paired chat answers
         self.assertEqual([call["method"] for call in skip["sent"]], ["answerCallbackQuery", "editMessageText"])
         shown = skip["sent"][1]["body"]
-        self.assertEqual((shown["message_id"], shown["text"]), (500, "Send the reminder to the supplier?\n\nYou answered: Skip"))
+        self.assertEqual(skip["sent"][0]["body"]["text"], "Got it: Skip")  # the press is taken: a word says so where the thumb is
+        self.assertEqual((shown["message_id"], shown["text"], shown["parse_mode"]), (500, "Send the reminder to the supplier?\n\n<b>You answered:</b> Skip", "HTML"))
         self.assertEqual(labels(shown["reply_markup"]), [["Change my answer"]])
         self.assertEqual((after["body"]["asks"][0]["answer"], after["body"]["asks"][0]["answered"]), ("Skip", LATER))
         self.assertEqual(labels(change["sent"][1]["body"]["reply_markup"]), [["Send"], ["Skip"], ["idk, you decide"]])  # the buttons are back
         self.assertIsNone(none["body"]["asks"][0]["answer"])
         self.assertEqual(last["body"]["asks"][0]["answer"], "idk, you decide")
-        self.assertEqual(idk["sent"][1]["body"]["text"], "Send the reminder to the supplier?\n\nYou answered: idk, you decide")
+        self.assertEqual(idk["sent"][1]["body"]["text"], "Send the reminder to the supplier?\n\n<b>You answered:</b> idk, you decide")
         self.assertEqual(closed["body"], {"ok": True, "answer": "idk, you decide"})
         under = closed["sent"][0]["body"]
         self.assertEqual((closed["sent"][0]["method"], under["message_id"]), ("editMessageText", 500))
-        self.assertEqual(under["text"], "Send the reminder to the supplier?\n\nYou answered: idk, you decide\nI kept the draft. Nothing was sent.")
+        self.assertEqual(under["text"], "Send the reminder to the supplier?\n\n<b>You answered:</b> idk, you decide\nI kept the draft. Nothing was sent.")
         self.assertNotIn("reply_markup", under)  # the buttons go once a computer acted on the answer
         self.assertEqual(empty["body"], {"asks": []})
         self.assertEqual([call["method"] for call in late["sent"]], ["answerCallbackQuery"])
@@ -1524,6 +1554,37 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(taken["sent"][0]["body"]["text"], "Send the reminder to the supplier?\n\nNot asked any more.")
         self.assertEqual((taken["body"], anew["body"]), ({"ok": True, "answer": None}, {"ok": True, "asked": True}))
         self.assertEqual(len(first["sent"]) + len(anew["sent"]), 2)
+
+    def test_a_question_says_under_it_what_each_button_does_and_numbers_them(self):
+        told = {"id": "reminder-1211", "text": "Send the reminder to Toyoplas now?", "choices": ["Send it now", "Not <yet>", "idk, you decide"],
+                "notes": ["the mail goes out today", "the draft stays & nothing is sent", ""]}
+        ask = lambda step=None, **more: {"method": "POST", "path": "/ask", "headers": MAC_AUTH, "body": {**told, **more}, "now": LATER, **(step or {})}  # noqa: E731
+        asks = {"method": "GET", "path": "/asks", "headers": MAC_AUTH, "now": LATER}
+        press = lambda pick: button(42, "w:reminder-1211:" + pick, now=LATER, photo=False, message_id=500)  # noqa: E731
+        done = {"method": "POST", "path": "/asks/done", "headers": MAC_AUTH, "now": LATER, "body": {"id": "reminder-1211", "text": "Kept the draft."}}
+        out = self.run_steps([*TWO, ask(), ask(), ask(notes=["it goes tomorrow", "", ""]), press("1"), asks, press("c"), done,
+                              ask({"refuse": "sendMessage", "description": "Bad Request: can't parse entities: unclosed tag"}, id="unreadable")])
+        asked, again, other, pressed, held, change, closed, unreadable = out["results"][len(TWO):]
+        question = asked["sent"][0]["body"]
+        open_text = ("Send the reminder to Toyoplas now?\n\n"
+                     "1 \u00b7 <b>Send it now</b>: the mail goes out today\n"
+                     "2 \u00b7 <b>Not &lt;yet&gt;</b>: the draft stays &amp; nothing is sent")
+        self.assertEqual((question["text"], question["parse_mode"]), (open_text, "HTML"))
+        self.assertEqual(labels(question["reply_markup"]), [["1 \u00b7 Send it now"], ["2 \u00b7 Not <yet>"], ["idk, you decide"]])  # the number under the question is the number on the button
+        self.assertEqual([row[0]["callback_data"] for row in question["reply_markup"]["inline_keyboard"]], ["w:reminder-1211:0", "w:reminder-1211:1", "w:reminder-1211:2"])
+        self.assertEqual((again["body"], again["sent"]), ({"ok": True, "asked": False}, []))
+        self.assertEqual((other["status"], other["body"]), (409, {"error": "id_in_use"}))  # the same id with other words under it
+        self.assertEqual(pressed["sent"][0]["body"]["text"], "Got it: Not <yet>")
+        self.assertEqual(pressed["sent"][1]["body"]["text"], "Send the reminder to Toyoplas now?\n\n<b>You answered:</b> Not &lt;yet&gt;")  # answered: the list has done its work
+        self.assertEqual(held["body"]["asks"][0]["answer"], "Not <yet>")  # the computer reads the word as it was given, without the number
+        self.assertEqual(held["body"]["asks"][0]["choices"], ["Send it now", "Not <yet>", "idk, you decide"])
+        back = change["sent"][1]["body"]
+        self.assertEqual((back["text"], labels(back["reply_markup"])[0]), (open_text, ["1 \u00b7 Send it now"]))  # changing the answer brings both back
+        self.assertEqual(closed["sent"][0]["body"]["text"], "Send the reminder to Toyoplas now?\n\nKept the draft.")
+        plain = unreadable["sent"][1]["body"]  # Telegram could not read the HTML: the same words go without it
+        self.assertEqual(plain["text"], "Send the reminder to Toyoplas now?\n\n1 \u00b7 Send it now: the mail goes out today\n2 \u00b7 Not <yet>: the draft stays & nothing is sent")
+        self.assertNotIn("parse_mode", plain)
+        self.assertEqual(labels(plain["reply_markup"])[0], ["1 \u00b7 Send it now"])
 
     def test_a_question_that_is_not_one_is_refused_and_asks_nothing(self):
         bad = [self.ask(id="Not An Id"), self.ask(text=" "), self.ask(choices=[]), self.ask(choices=list("abcdefg")), self.ask(choices=["x" * 29]),
@@ -1608,8 +1669,8 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(labels(question["reply_markup"]), [["Run them less often"], ["Leave it"], ["idk, you decide"]])
         self.assertEqual(held["body"]["asks"][0]["text"], self.WALL)  # the layout is the chat's: what is kept is what was asked
         shown = pressed["sent"][1]["body"]
-        self.assertEqual((shown["text"], shown["parse_mode"]), (self.WALL_LAID_OUT + "\n\nYou answered: Leave it", "HTML"))
-        self.assertEqual(closed["sent"][0]["body"]["text"], self.WALL_LAID_OUT + "\n\nYou answered: Leave it\nLeft as it is.")
+        self.assertEqual((shown["text"], shown["parse_mode"]), (self.WALL_LAID_OUT + "\n\n<b>You answered:</b> Leave it", "HTML"))
+        self.assertEqual(closed["sent"][0]["body"]["text"], self.WALL_LAID_OUT + "\n\n<b>You answered:</b> Leave it\nLeft as it is.")
         # in the report it is one line: what it opens with, not its first 60 characters
         self.assertIn("· GitHub free minutes: 1,394 of 2,000 used and it is day 10.", status["sent"][0]["body"]["caption"].splitlines())
 

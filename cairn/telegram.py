@@ -24,6 +24,8 @@ quiet once it stopped reporting.
     cairn telegram action remove NAME   take it off the list;  cairn telegram action  lists them
     cairn telegram say "..."            say one thing in the chat: what was decided, what was finished
     cairn telegram ask "..." --choice Yes --choice No   ask in the chat, a button for each choice
+    cairn telegram ask "..." --choice "Send it | the mail goes today" --choice "Not yet | the draft stays"
+                                        the same, and under the question what each button does
     cairn telegram answer ID            the word on the button that was pressed (exit 3: none yet)
     cairn telegram answers              the open questions and their answers
     cairn telegram told ID "..."        what came of the answer, written under the question; it is closed
@@ -38,7 +40,10 @@ allow` was run here: whoever holds the chat can then make this computer act, so 
 on each computer, and off until he presses it.
 
 The other way round a program or an agent on this computer can say one thing in the chat and ask a
-question there with buttons, so the answer is one press and nothing is typed. Every question gets one
+question there with buttons, so the answer is one press and nothing is typed. A question that came
+without choices gets Yes and No, and `say` refuses words that end in a question mark: a question always
+has buttons. A choice written "Word | what pressing it does" has the second part under the question,
+with the number that is on its button. Every question gets one
 more button, "idk, you decide": pressed, the one who asked goes by its own judgement. The press waits on
 the Worker until it is read here (cairn telegram answer, or ask --wait); `told` then writes one line
 under the question and closes it. Anything that looks like a key is taken out of the words first.
@@ -1041,6 +1046,9 @@ SAY_CHARS = 3500
 ASK_CHARS = 1500
 ASK_CHOICES = 6
 CHOICE_CHARS = 28
+NOTE_CHARS = 120  # what pressing a button does, said under the question
+YES_NO = ["Yes", "No"]  # the buttons of a question that came with none
+QUESTION_END = re.compile(r"[?\uff1f][\"'\u201d\u2019)\]*_\s]*$")
 ASK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 NO_ANSWER_YET = 3  # the exit code of `answer` and of `--wait` when no button was pressed
 WAIT_STEP = 15  # seconds between two looks at the Worker while waiting
@@ -1100,14 +1108,31 @@ def say(text: str, quiet: bool = False, call=None) -> str:
     return words
 
 
+def is_question(text: str) -> bool:
+    """Words that end on a question mark: they are asked with buttons, not said."""
+    return bool(QUESTION_END.search(str(text or "").strip()))
+
+
+def _choice(choice) -> tuple[str, str]:
+    """"Send it now | the mail goes out today" -> the word on the button, and what pressing it does."""
+    label, _, note = re.sub(r"\s+", " ", str(choice or "")).strip().partition(" | ")
+    return hidden(label.strip()), _cut(hidden(note.strip()), NOTE_CHARS)
+
+
 def ask(text: str, choices: list[str], id: str = "", idk: bool = True, call=None) -> dict:
     """Ask in the paired chat, a button for each choice and one more for "idk, you decide".
+    A choice written "Word | what pressing it does" has the second part under the question, with the
+    number that is on its button. No choices: Yes and No, so every question is one press to answer.
     -> {"id", "asked": False when this very question was open already, "choices"}.
     Without an id it is made of the words, so the same words are the same question."""
     words = _cut(hidden(str(text or "").strip()), ASK_CHARS)
-    buttons = [hidden(re.sub(r"\s+", " ", str(choice or "")).strip()) for choice in choices]
+    pairs = [_choice(choice) for choice in (choices or YES_NO)]
+    buttons = [label for label, _ in pairs]
+    notes = [note for _, note in pairs]
     if idk and IDK.lower() not in [button.lower() for button in buttons]:
         buttons.append(IDK)
+        notes.append("")
+    explained = notes if any(notes) else []
     if not words:
         raise TelegramError("A question needs words.")
     if not buttons or len(buttons) > ASK_CHOICES:
@@ -1117,10 +1142,10 @@ def ask(text: str, choices: list[str], id: str = "", idk: bool = True, call=None
             raise TelegramError(f"A button has 1 to {CHOICE_CHARS} characters: \"{button}\"")
     if len({button.lower() for button in buttons}) != len(buttons):
         raise TelegramError("Two buttons say the same.")
-    name = id or "q-" + hashlib.sha256("\n".join([words, *buttons]).encode("utf-8")).hexdigest()[:12]
+    name = id or "q-" + hashlib.sha256("\n".join([words, *buttons, *explained]).encode("utf-8")).hexdigest()[:12]
     if not ASK_ID_RE.match(name):
         raise TelegramError("An id is 1 to 40 of a-z, 0-9 and -, and begins with a letter or a digit.")
-    answer = _talk("POST", "/ask", {"id": name, "text": words, "choices": buttons}, call)
+    answer = _talk("POST", "/ask", {"id": name, "text": words, "choices": buttons, **({"notes": explained} if explained else {})}, call)
     return {"id": name, "asked": bool(answer.get("asked")), "choices": buttons}
 
 

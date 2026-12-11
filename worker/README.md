@@ -120,6 +120,20 @@ of 28 characters; twelve can be open at a time, and one nobody closed is forgott
 computers say and ask forty times a day at most, all together, so a program that went wrong cannot
 fill the chat. Anything that looks like a key is taken out of the words before they leave the computer.
 
+**A question is always one press to answer** (build 137). A question that came without choices gets
+Yes and No. `cairn telegram say` refuses words that end in a question mark and names `ask`, so no
+question arrives as plain words with nothing to press. A choice can say what pressing it does:
+
+```
+cairn telegram ask "Send the reminder to the supplier now?" --choice "Send it now | the mail goes out today" --choice "Not yet | the draft stays, nothing is sent"
+```
+
+The chat then shows, under the question, `1 · Send it now: the mail goes out today` and
+`2 · Not yet: the draft stays, nothing is sent`, and the buttons read `1 · Send it now` and
+`2 · Not yet`. What a button does has up to 120 characters. A press is confirmed where the thumb is
+("Got it: Send it now"), and the message then shows **You answered:** with the choice. The computer
+still reads the plain word, "Send it now", without the number.
+
 **What is said is laid out for a phone** (build 136). A long paragraph, said or asked, is sent with its
 first sentence alone and in bold, each further sentence a line of its own, and the question it ends on
 by itself. An answer written in Markdown is shown as what it meant: headings in bold, lists as lists, a

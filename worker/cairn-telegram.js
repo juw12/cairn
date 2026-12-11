@@ -66,6 +66,7 @@ const MAX_ASKS = 12; // questions open at a time
 const MAX_ASK_TEXT = 1500;
 const MAX_CHOICES = 6;
 const MAX_CHOICE = 28; // characters on a button
+const MAX_NOTE = 120; // characters that say what a button does, under the question
 const ASK_MS = 7 * DAY_MS; // a question nobody answered, or whose answer nobody read, is forgotten after this
 const ASK_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const UPDATES = ["message", "callback_query"];
@@ -1814,7 +1815,50 @@ async function untapped(env, now) {
   return asks.filter((ask, at) => !marks[at]).map((ask) => ask.text);
 }
 
-const askKeys = (ask) => ({ inline_keyboard: ask.choices.map((choice, at) => [{ text: choice, callback_data: `w:${ask.id}:${at}` }]) });
+// What pressing a button does, when the one who asked said so. Such a choice gets a number: on its
+// button, and before the line under the question that says what it does.
+const askNotes = (ask) => (Array.isArray(ask.notes) ? ask.notes : []);
+
+function askNumbers(ask) {
+  const notes = askNotes(ask);
+  let count = 0;
+  return ask.choices.map((choice, at) => (notes[at] ? ++count : 0));
+}
+
+function askKeys(ask) {
+  const numbers = askNumbers(ask);
+  return { inline_keyboard: ask.choices.map((choice, at) => [{ text: (numbers[at] ? `${numbers[at]} \u00b7 ` : "") + choice, callback_data: `w:${ask.id}:${at}` }]) };
+}
+
+// A question as the chat shows it: its words laid out, then what each button does while it is open,
+// or what came of it. As HTML, and as plain words for the day Telegram cannot read the HTML.
+function askShown(ask, under) {
+  const numbers = askNumbers(ask);
+  const notes = askNotes(ask);
+  const html = [arrange(ask.text) || escapeHtml(ask.text)];
+  const plain = [ask.text];
+  const lines = under ? [] : ask.choices.map((choice, at) => (numbers[at] ? [`${numbers[at]} \u00b7 `, choice, notes[at]] : null)).filter(Boolean);
+  if (lines.length) {
+    html.push(lines.map(([number, choice, note]) => `${number}<b>${escapeHtml(choice)}</b>: ${escapeHtml(note)}`).join("\n"));
+    plain.push(lines.map(([number, choice, note]) => `${number}${choice}: ${note}`).join("\n"));
+  }
+  if (under) {
+    html.push(under.html);
+    plain.push(under.plain);
+  }
+  return { html: html.join("\n\n"), plain: plain.join("\n\n") };
+}
+
+const answered = (choice, line = "") => ({
+  html: `<b>You answered:</b> ${escapeHtml(choice)}` + (line ? `\n${escapeHtml(line)}` : ""),
+  plain: `You answered: ${choice}` + (line ? `\n${line}` : ""),
+});
+
+async function showAsk(fetchImpl, token, method, body, ask, under) {
+  const shown = askShown(ask, under);
+  const answer = await telegram(fetchImpl, token, method, { ...body, text: shown.html, parse_mode: "HTML" });
+  return answer.ok || !/pars|entit|too long/i.test(String(answer.description || "")) ? answer : telegram(fetchImpl, token, method, { ...body, text: shown.plain }, true);
+}
 
 async function sayIt(request, env, fetchImpl, now) {
   const input = await request.json().catch(() => ({}));
@@ -1839,6 +1883,8 @@ async function askIt(request, env, who, fetchImpl, now) {
   const id = typeof input.id === "string" ? input.id : "";
   const text = typeof input.text === "string" ? input.text.trim() : "";
   const choices = Array.isArray(input.choices) ? input.choices.map((choice) => words(choice, MAX_CHOICE + 1)) : [];
+  const said = Array.isArray(input.notes) ? choices.map((choice, at) => words(input.notes[at], MAX_NOTE)) : [];
+  const notes = said.some(Boolean) ? said : [];
   const twice = new Set(choices.map((choice) => choice.toLowerCase())).size !== choices.length;
   if (!ASK_ID_RE.test(id) || !text || text.length > MAX_ASK_TEXT || !choices.length || choices.length > MAX_CHOICES || twice || choices.some((choice) => !choice || choice.length > MAX_CHOICE)) {
     return json({ error: "bad_request" }, 400);
@@ -1846,15 +1892,15 @@ async function askIt(request, env, who, fetchImpl, now) {
   const asks = await asksHeld(env, now);
   const before = asks.find((ask) => ask.id === id);
   if (before) {
-    const again = before.text === text && JSON.stringify(before.choices) === JSON.stringify(choices);
+    const again = before.text === text && JSON.stringify(before.choices) === JSON.stringify(choices) && JSON.stringify(askNotes(before)) === JSON.stringify(notes);
     return again ? json({ ok: true, asked: false }) : json({ error: "id_in_use" }, 409);
   }
   if (asks.length >= MAX_ASKS) return json({ error: "too_many_open" }, 429);
   const to = await paired(env);
   if (!to) return json({ error: "not_paired" }, 409);
   if (!(await mayTalk(env, now))) return json({ error: "too_many_today" }, 429);
-  const ask = { id, text, choices, at: now, pc: who.master ? "" : who.id };
-  const sent = await telegram(fetchImpl, to.bot.token, "sendMessage", { chat_id: to.chat.id, text, reply_markup: askKeys(ask), disable_web_page_preview: true });
+  const ask = { id, text, choices, ...(notes.length ? { notes } : {}), at: now, pc: who.master ? "" : who.id };
+  const sent = await showAsk(fetchImpl, to.bot.token, "sendMessage", { chat_id: to.chat.id, reply_markup: askKeys(ask), disable_web_page_preview: true }, ask);
   if (!sent.ok) return json({ error: "telegram_refused" }, 502);
   ask.message = part(sent.result).message_id || null;
   await Promise.all([save(env, "asks", [...asks, ask]), env.STORE.delete("asked:" + id)]);
@@ -1882,8 +1928,9 @@ async function askDone(request, env, fetchImpl, now) {
   const [mark, to] = await Promise.all([load(env, "asked:" + ask.id), paired(env)]);
   const choice = mark ? ask.choices[mark.choice] : undefined;
   const line = words(input.text, 300);
-  const under = choice === undefined ? line || "Not asked any more." : `You answered: ${choice}` + (line ? `\n${line}` : "");
-  if (to && ask.message) await telegram(fetchImpl, to.bot.token, "editMessageText", { chat_id: to.chat.id, message_id: ask.message, text: `${ask.text}\n\n${under}` });
+  const taken = line || "Not asked any more.";
+  const under = choice === undefined ? { html: escapeHtml(taken), plain: taken } : answered(choice, line);
+  if (to && ask.message) await showAsk(fetchImpl, to.bot.token, "editMessageText", { chat_id: to.chat.id, message_id: ask.message }, ask, under);
   await Promise.all([save(env, "asks", asks.filter((entry) => entry !== ask)), env.STORE.delete("asked:" + ask.id)]);
   return json({ ok: true, answer: choice === undefined ? null : choice });
 }
@@ -1895,21 +1942,21 @@ async function pressAsk(env, fetchImpl, now, bot, from, message, answer, id, pic
     await answer("This one is settled already.");
     return;
   }
-  await answer("");
+  const here = { chat_id: from, message_id: message.message_id };
   if (pick === "c") {
+    await answer("");
     await env.STORE.delete("asked:" + id);
-    await telegram(fetchImpl, bot.token, "editMessageText", { chat_id: from, message_id: message.message_id, text: ask.text, reply_markup: askKeys(ask) });
+    await showAsk(fetchImpl, bot.token, "editMessageText", { ...here, reply_markup: askKeys(ask) }, ask);
     return;
   }
   const choice = ask.choices[Number(pick)];
-  if (choice === undefined) return;
+  if (choice === undefined) {
+    await answer("");
+    return;
+  }
   await env.STORE.put("asked:" + id, JSON.stringify({ choice: Number(pick), at: now }), { expirationTtl: 8 * 24 * 3600 });
-  await telegram(fetchImpl, bot.token, "editMessageText", {
-    chat_id: from,
-    message_id: message.message_id,
-    text: `${ask.text}\n\nYou answered: ${choice}`,
-    reply_markup: { inline_keyboard: [[{ text: "Change my answer", callback_data: `w:${id}:c` }]] },
-  });
+  await answer(`Got it: ${choice}`); // a word on the screen right where the thumb is: the press was taken
+  await showAsk(fetchImpl, bot.token, "editMessageText", { ...here, reply_markup: { inline_keyboard: [[{ text: "Change my answer", callback_data: `w:${id}:c` }]] } }, ask, answered(choice));
 }
 
 // ---------------------------------------------------------------- Telegram calls this
