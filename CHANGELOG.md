@@ -3,6 +3,12 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 139 (2026-12-12): AI memory, private Circles and a quieter workspace
+
+- Chat → Memory shows saved facts. Opt in to recall recent facts and save decisions from Cairn Chat, or connect a compatible assistant to that folder ([#148](https://github.com/juw12/cairn/pull/148))
+- People → Circles on desktop opens a private GitHub discussion. Invite collaborators, post ideas, connect an assistant to that Circle alone and keep a result in Notes ([#148](https://github.com/juw12/cairn/pull/148))
+- Focus hides supporting panels and layout controls on this device. Show all restores them without resetting your layout ([#148](https://github.com/juw12/cairn/pull/148))
+
 ## Build 138 (2026-12-11): An answer no button says can be typed in the Telegram chat
 
 - Every question from the bot has one more button, Type my answer. Press it, and the next message you send in the chat is the answer, in your own words. The bot says "Got it: ..." and the question shows "You answered:" with your words. Why: when none of the buttons fit, the only ways out were "idk, you decide" or going back to the computer ([#145](https://github.com/juw12/cairn/pull/145))

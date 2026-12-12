@@ -10,6 +10,7 @@ import { render, renderNav, renderSidebarFoot, renderView } from "./app.js";
 export const VIEWS = [
   { id: "home", label: "Today", icon: "home", group: "Think & do" },
   { id: "chat", label: "Chat", icon: "chat", group: "Think & do" },
+  { id: "memory", label: "Memory", icon: "sparkle", group: "Remember" },
   { id: "glow", label: "Glow", icon: "sparkle", group: "Think & do" },
   { id: "ideas", label: "Ideas", icon: "idea", group: "Think & do" },
   { id: "board", label: "Board", icon: "board", group: "Think & do" },
@@ -27,6 +28,7 @@ export const VIEWS = [
   { id: "obsidian", label: "Obsidian sync", icon: "vault", group: "Project" },
   { id: "plugins", label: "Plugins", icon: "puzzle", group: "Project" },
   { id: "people", label: "People", icon: "users", group: "Network" },
+  { id: "circles", label: "Circles", icon: "users", group: "Network" },
   { id: "proof", label: "Proof", icon: "check", group: "Network" },
 ];
 
@@ -38,10 +40,10 @@ export const VIEWS = [
 export const HUBS = [
   { id: "today", label: "Today", icon: "home", views: ["home", "board", "ideas", "decisions"], count: "board" },
   { id: "journal", label: "Journal", icon: "journal", views: ["journal", "diary"] },
-  { id: "chat", label: "Chat", icon: "chat", views: ["chat", "glow", "autopilot"] },
+  { id: "chat", label: "Chat", icon: "chat", views: ["chat", "memory", "glow", "autopilot"] },
   { id: "map", label: "Map", icon: "map", views: ["map", "canvas"] },
   { id: "build", label: "Build", icon: "code", views: ["vibe", "projects"], count: "vibe" },
-  { id: "people", label: "People", icon: "users", views: ["people", "proof"] },
+  { id: "people", label: "People", icon: "users", views: ["people", "circles", "proof"] },
   { id: "tools", label: "Tools", icon: "puzzle", views: ["notes", "code", "context", "obsidian", "plugins"], hidden: true },
 ];
 

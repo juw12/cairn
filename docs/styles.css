@@ -2902,3 +2902,42 @@ details.rc-section > summary .muted { margin-left: 4px; }
 @media (max-width: 360px) {
   .diary-day-btn .muted { display: none; }
 }
+
+/* Personal memory and group discussions share a quiet, single-column reading layout. */
+.space-page { max-width: 760px; overflow-wrap: anywhere; }
+.space-stack > :is(section, form) { padding: clamp(16px, 3vw, 26px); }
+.space-stack > * + * { border-top: 1px solid var(--line); }
+.space-page h2 { font: 400 26px/1.2 var(--display); margin: 0 0 10px; }
+.space-page p { line-height: 1.55; margin: 6px 0 12px; max-width: 66ch; }
+.space-page summary { padding: 12px 0; cursor: pointer; font-weight: 550; }
+.space-page details + details, .space-page article + article { border-top: 1px solid var(--line); }
+.space-page code { white-space: pre-wrap; word-break: break-word; }
+.space-page article { padding: 14px 0; }
+.space-page .circle-text { white-space: pre-wrap; }
+.space-history { margin-top: 26px; }
+.space-history .list { margin-bottom: 12px; }
+.space-page label { font-weight: 550; display: block; margin: 12px 0 6px; }
+.space-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.space-row .input { min-width: 0; flex: 1 1 170px; }
+.space-page form > .input { display: block; width: 100%; margin: 0 0 14px; }
+.space-page textarea.input { min-height: 110px; resize: vertical; }
+.remember-choice { display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: var(--ink-2); font-size: 13px; }
+.remember-choice input { accent-color: var(--accent-ink); }
+@media (max-width: 640px) {
+  .space-page :is(button, .input, summary) { min-height: 44px; }
+  .space-page .input { font-size: 16px; }
+}
+
+/* Keep the tool in front. Compact mode does not rewrite the user's saved layout. */
+.hub-line { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.hub-line .hub-tabs { min-width: 0; }
+.hub-line .focus-toggle { min-height: 34px; flex-shrink: 0; }
+.view.focus-mode .vibe-board:has(> .vibe-panel:not(.extra-panel)) > .extra-panel,
+.view.focus-mode :is(.vp-tools, .vibe-layout-note, .vibe-hidden) { display: none; }
+.view.focus-mode .vibe-panel.half { grid-column: 1 / -1; }
+.nav [data-hub="chat"], .nav [data-hub="build"] { margin-top: 10px; }
+@media (max-width: 600px) {
+  .hub-line { gap: 4px; }
+  .hub-line .hub-tab { font-size: 13px; padding-inline: 7px; }
+  .hub-line .focus-toggle { padding-inline: 7px; }
+}

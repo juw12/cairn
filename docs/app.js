@@ -1,5 +1,6 @@
 // Entry point: shell rendering, global events and boot.
 
+import { memoryView, circlesView, wireSpaces } from "./spaces.js";
 import * as core from "./core.js";
 import { escapeHtml as esc } from "./md.js";
 import { ServerStore, FolderStore, DemoStore, GitHubStore } from "./store.js";
@@ -50,6 +51,8 @@ function counts() {
   return {
     home: "",
     chat: "",
+    memory: "",
+    circles: "",
     glow: "",
     ideas: by("idea", ["raw", "exploring", "ready"]),
     board: by("task", ["todo", "doing"]),
@@ -96,6 +99,44 @@ function rememberHubTab(view) {
   } catch {
     /* storage is off: the entry just opens its first page */
   }
+}
+
+const focusKey = "cairn.focusMode";
+const secondary = {
+  home: ["dashboard", "recap", "chart", "devices", "health"],
+  vibe: ["machine", "github", "cloud", "overview", "figures", "activity", "feedback", "skills", "models", "hook"],
+  projects: ["dashboard", "recap", "scoring"],
+  people: ["dashboard", "recap", "discover", "publish"],
+};
+
+function focusPanels(view) {
+  const board = view.querySelector(".vibe-board");
+  if (!board) return;
+  const extras = secondary[board.dataset.page] || ["dashboard", "recap"];
+  for (const panel of board.querySelectorAll(":scope > .vibe-panel")) {
+    panel.classList.toggle("extra-panel", extras.includes(panel.dataset.panel));
+  }
+  const tabs = view.querySelector(".hub-tabs");
+  if (!tabs) return;
+  const line = document.createElement("div");
+  line.className = "hub-line";
+  tabs.replaceWith(line);
+  const toggle = document.createElement("button");
+  toggle.className = "btn sm focus-toggle";
+  toggle.title = "Hide secondary panels and layout controls on this device";
+  const apply = (on) => {
+    view.classList.toggle("focus-mode", on);
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.textContent = on ? "Show all" : "Focus";
+  };
+  apply(localStorage.getItem(focusKey) === "on");
+  toggle.onclick = () => {
+    const on = !view.classList.contains("focus-mode");
+    localStorage.setItem(focusKey, on ? "on" : "off");
+    apply(on);
+    window.dispatchEvent(new Event("resize"));
+  };
+  line.append(tabs, toggle);
 }
 
 function hubTabStrip() {
@@ -207,7 +248,7 @@ export function setView(view, { push = true } = {}) {
 }
 
 export function renderView() {
-  const renderers = { home, chat: chatView, glow: glowView, ideas, board, decisions, notes: notesView, journal: journalView, diary: diaryView, map: mapView, canvas: canvasView, code: codeView, context: contextView, obsidian: obsidianView, plugins: pluginsView, people: peopleView, proof: proofView, vibe: vibeView, autopilot: autopilotView, projects: projectsView };
+  const renderers = { home, memory: memoryView, circles: circlesView, chat: chatView, glow: glowView, ideas, board, decisions, notes: notesView, journal: journalView, diary: diaryView, map: mapView, canvas: canvasView, code: codeView, context: contextView, obsidian: obsidianView, plugins: pluginsView, people: peopleView, proof: proofView, vibe: vibeView, autopilot: autopilotView, projects: projectsView };
   const view = $("#view");
   // Background loads (e.g. the discover list) re-render the view; keep whatever the person is typing
   // in any field of the view, and keep it focused.
@@ -237,6 +278,8 @@ export function renderView() {
       }
     }
   }
+  focusPanels(view);
+  wireSpaces();
   afterRender();
 }
 
