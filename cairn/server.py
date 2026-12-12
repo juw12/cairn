@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import connect, spaces
 from . import __version__, autopilot, chat, cloud_backup, core, github_move, github_push, github_read, handoff, handover, limit, machine, mcp, precedent, pro, rank, vibe
 from .brain import ATTACHMENT_TYPES, MAX_ATTACHMENT_BYTES, Brain, ConflictError, PathError, SyncError
 from .obsidian import ObsidianSync
@@ -194,6 +195,7 @@ class Handler(BaseHTTPRequestHandler):
                     "path": str(brain.root) if self.desktop is not None else None,
                     "mcp": mcp.server_entry(brain),
                     "githubMove": self.github_moves,
+                    "aiFolder": str(self._memory().folder) if self.github_moves else None,
                     # the pages may read GitHub through the GitHub CLI's sign-in on this computer (github_read)
                     "githubRead": bool(self.github_moves and github_read.enabled()),
                     "device": machine.device_name(),  # this computer's name, so Today knows which handoffs are for it
@@ -328,6 +330,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(self.desktop.act(str(body.get("action", "")), body))
             except (SyncError, ValueError, OSError) as error:
                 return self._error(HTTPStatus.BAD_REQUEST, str(error))
+        if route == "/api/circle" and self.github_moves:
+            try:
+                body = self._body()
+                action = body.get("action")
+                if action == "create":
+                    room = spaces.create_circle(str(body.get("slug", "")), str(body.get("topic", "")))
+                    return self._send_json({"room": room})
+                circle = spaces.Circle(str(body.get("room", "")))
+                if action == "read":
+                    return self._send_json(circle.read())
+                if action == "post":
+                    url = circle.post(body.get("text"), body.get("kind"))
+                    return self._send_json({"url": url})
+                raise ValueError("Unknown Circle action.")
+            except (ValueError, TypeError, KeyError) as error:
+                return self._error(HTTPStatus.BAD_REQUEST, str(error))
         if route == "/api/github/move" and self.github_moves:
             return self._github_move()
         if route == "/api/github/push" and self.github_moves:
@@ -444,6 +462,11 @@ class Handler(BaseHTTPRequestHandler):
         if status not in (204, 304):
             self.wfile.write(body)
 
+    def _memory(self):
+        base = connect.write_folder_for(self.brain)
+        folder = f"{base}/ai-memory" if base else "ai-memory"
+        return spaces.Memory(self.brain.resolve(folder + "/index.md").parent)
+
     def _chat(self, action: str):
         """Plain chat with your OpenCode models: send, stop, delete, refresh the model list."""
         try:
@@ -452,6 +475,8 @@ class Handler(BaseHTTPRequestHandler):
             if action == "send":
                 # Started from a session on the Vibe page: continue it, or a new chat in its folder.
                 target = chat.about(self.brain, str(body["about"]), str(body.get("mode", ""))) if body.get("about") else {}
+                if self.github_moves and body.get("memory") is True:
+                    target["memory"] = self._memory()
                 return self._send_json(chat.send(chat_id, str(body.get("text", "")), str(body.get("model", "")), **target))
             if action == "stop":
                 chat.stop(chat_id)

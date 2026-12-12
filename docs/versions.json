@@ -2,6 +2,16 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 139,
+      "date": "2026-12-12",
+      "title": "AI memory, private Circles and a quieter workspace",
+      "changes": [
+        "Chat → Memory shows saved facts. Opt in to recall recent facts and save decisions from Cairn Chat, or connect a compatible assistant to that folder (#148)",
+        "People → Circles on desktop opens a private GitHub discussion. Invite collaborators, post ideas, connect an assistant to that Circle alone and keep a result in Notes (#148)",
+        "Focus hides supporting panels and layout controls on this device. Show all restores them without resetting your layout (#148)"
+      ]
+    },
+    {
       "build": 138,
       "date": "2026-12-11",
       "title": "An answer no button says can be typed in the Telegram chat",

@@ -1,5 +1,5 @@
 // Network-first service worker: always fresh when online, still opens offline.
-const CACHE = "cairn-v138";
+const CACHE = "cairn-v139";
 // Offline voice models live in their own "cairn-voice-*" cache and survive app updates.
 const KEEP = (key) => key === CACHE || key.startsWith("cairn-voice");
 const SHELL = [
@@ -9,6 +9,7 @@ const SHELL = [
   "app.js",
   "ui.js",
   "state.js",
+  "spaces.js",
   "views.js",
   "home.js",
   "handoffs.js",

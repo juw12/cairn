@@ -22,10 +22,10 @@ VIEWS = ["home", "ideas", "board", "decisions", "notes", "journal", "diary", "ma
 HUBS = {
     "today": ["home", "board", "ideas", "decisions"],
     "journal": ["journal", "diary"],
-    "chat": ["chat", "glow", "autopilot"],
+    "chat": ["chat", "memory", "glow", "autopilot"],
     "map": ["map", "canvas"],
     "build": ["vibe", "projects"],
-    "people": ["people", "proof"],
+    "people": ["people", "circles", "proof"],
 }
 # Pages with no sidebar entry: Ctrl+K (and the puzzle button in the sidebar foot) open them, as tabs of one strip.
 # All notes and the Code inbox are there too: the assistants use them more than you do.
@@ -413,7 +413,7 @@ class EndToEndTests(unittest.TestCase):
                 expected = {"view": view, "hubs": [] if hub in HIDDEN_HUBS else [hub], "tabs": tabs, "tab": view if tabs else None}
                 self.assertEqual(self.nav_state(page), expected)
                 self.assertTrue(page.inner_text("#view").strip(), view)
-        self.assertEqual(sum(len(views) for views in {**HUBS, **HIDDEN_HUBS}.values()), 20)
+        self.assertEqual(sum(len(views) for views in {**HUBS, **HIDDEN_HUBS}.values()), 22)
         self.assertEqual(self.errors, [])
 
     def test_a_sidebar_entry_reopens_the_tab_used_last(self):
@@ -484,7 +484,7 @@ class EndToEndTests(unittest.TestCase):
         page.fill(".palette input", "Go to Proof")
         page.keyboard.press("Enter")
         page.wait_for_function("() => window.cairn.state.view === 'proof'")
-        self.assertEqual(self.nav_state(page), {"view": "proof", "hubs": ["people"], "tabs": ["people", "proof"], "tab": "proof"})
+        self.assertEqual(self.nav_state(page), {"view": "proof", "hubs": ["people"], "tabs": HUBS["people"], "tab": "proof"})
         self.assertEqual(self.errors, [])
 
     def test_vibe_session_feedback_and_stats(self):

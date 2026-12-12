@@ -209,6 +209,8 @@ export function chatView() {
         </header>
         <div id="chat-notices">${aboutHtml(c)}${noticeHtml(c)}</div>
         <div class="chat-log" id="chat-log">${logHtml(c.thread)}</div>
+        ${state.info.aiFolder ? `<label class="remember-choice"><input type="checkbox" id="remember-chat" ${c.remember ? "checked" : ""}>
+          Use AI memory · recall and save facts across chats in this brain</label>` : ""}
         <form class="chat-form" id="chat-form">
           <textarea id="chat-input" rows="1" placeholder="Message ${esc(model.split("/").pop() || "OpenCode")}…" ${c.available ? "" : "disabled"}></textarea>
           ${running
@@ -352,7 +354,8 @@ async function sendMessage() {
   autoGrow(input);
   try {
     const about = !c.current && c.about ? { about: c.about.path, mode: c.about.mode } : {};
-    c.thread = await api().chatAction("send", { id: c.current, text, model, ...about });
+    const memory = $("#remember-chat")?.checked ? { memory: true } : {};
+    c.thread = await api().chatAction("send", { id: c.current, text, model, ...about, ...memory });
     c.about = null;
     c.current = c.thread.id;
     paint();
@@ -448,6 +451,9 @@ export function wireChat() {
     } catch (error) {
       toast(error.message);
     }
+  });
+  $("#remember-chat")?.addEventListener("change", (event) => {
+    chatState().remember = event.target.checked;
   });
   $("#chat-form").addEventListener("submit", (event) => {
     event.preventDefault();

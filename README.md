@@ -965,6 +965,8 @@ TeraBox changes its page or signs you out, a run stops, says what it could not f
 
 ### Connect your AI assistant (MCP)
 
+For opt-in Chat memory, private brainstorming with friends and the separate web connector for ChatGPT or Claude, see [AI memory and Circles](BRIDGE.md).
+
 `cairn mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio, so the assistant can query the brain
 itself instead of reading one file. Standard library only, local, no API keys.
 

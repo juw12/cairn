@@ -20,6 +20,8 @@ classifiers = [
   "Topic :: Office/Business :: Groupware",
 ]
 
+[project.optional-dependencies]
+bridge = ["fastmcp==4.2.9"]
 [project.urls]
 Homepage = "https://juw12.github.io/p/cairn/"
 App = "https://juw12.github.io/cairn/"
