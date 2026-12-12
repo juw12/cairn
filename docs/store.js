@@ -69,6 +69,7 @@ export class ServerStore {
       desktop: Boolean(this.meta.desktop),
       // Handing a repo to another GitHub account uses the GitHub CLI on this computer; a paired phone may not.
       canMoveRepos: Boolean(this.meta.githubMove),
+      aiFolder: this.meta.githubMove ? this.meta.aiFolder || null : null,
       // The pages may read GitHub through the GitHub CLI's sign-in on this computer (auth.js, cairn/github_read.py).
       githubRead: Boolean(this.meta.githubRead),
       path: this.meta.path || null,
