@@ -939,7 +939,7 @@ class WorkerTest(unittest.TestCase):
         setup = self.run_steps([SETUP])["results"][0]
         by_method = {call["method"]: call["body"] for call in setup["sent"][2:]}
         commands = by_method["setMyCommands"]["commands"]
-        self.assertEqual([entry["command"] for entry in commands], ["status", "today", "live", "tasks", "handoffs", "ask", "do", "run", "alerts", "help"])
+        self.assertEqual([entry["command"] for entry in commands], ["status", "today", "live", "bots", "tasks", "handoffs", "ask", "do", "run", "alerts", "help"])
         self.assertTrue(all(3 <= len(entry["description"]) <= 256 for entry in commands))
         self.assertLessEqual(len(by_method["setMyShortDescription"]["short_description"]), 120)  # Telegram's limits
         self.assertLessEqual(len(by_method["setMyDescription"]["description"]), 512)
@@ -1216,6 +1216,15 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual([call["method"] for call in press["sent"]], ["answerCallbackQuery", "editMessageMedia"])
         self.assertEqual([call["method"] for call in press_again["sent"]], ["answerCallbackQuery", "sendMessage"])
         self.assertEqual([call["method"] for call in another["sent"]], ["sendPhoto"])
+
+    def test_bot_guide_is_paired_and_read_only(self):
+        out = self.run_steps([*TWO, message(42, "/bots meal"), message(42, "/bots"), message(666, "/bots")])
+        meal, guide, stranger = out[-3:]
+        self.assertIn("Food Diary", meal["sent"][0]["body"]["text"])
+        self.assertNotIn("Overtime", meal["sent"][0]["body"]["text"])
+        self.assertIn("ReachPilot", guide["sent"][0]["body"]["text"])
+        self.assertLess(len(guide["sent"][0]["body"]["text"]), 4096)
+        self.assertFalse(stranger["sent"])
 
     def test_the_other_commands(self):
         out = self.run_steps([*TWO, message(42, "/today"), message(42, "/help"), message(42, "/nonsense"), message(666, "/help")])

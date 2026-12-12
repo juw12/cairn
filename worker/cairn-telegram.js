@@ -88,6 +88,7 @@ export const PROFILE = {
     { command: "status", description: "Every computer at a glance" },
     { command: "today", description: "Today's AI sessions, checks and tasks" },
     { command: "live", description: "The AI sessions running now" },
+    { command: "bots", description: "Which bot fits a task and who operates it" },
     { command: "tasks", description: "Tasks to do and in progress" },
     { command: "handoffs", description: "What waits between the computers" },
     { command: "ask", description: "Ask a computer: /ask what did I ship today" },
@@ -98,12 +99,48 @@ export const PROFILE = {
   ],
 };
 
+
+// Advice, never delegation. Public source contains no personal handles or chat identifiers.
+const BOT_GUIDE = [
+  ["Family receipts", /\b(forwarded receipt|receipt|struk|kas keluarga)\b/i, "Import a receipt privately", "linked ledger chat · review duplicates"],
+  ["Family expenses", /\b(family|household|keluarga)\b/i, "Shared spending", "family group · shared ledger"],
+  ["Personal expenses", /\b(expenses?|spending|budget|outcome|pengeluaran)\b/i, "Personal budget /week", "linked personal group"],
+  ["Overtime", /\b(overtime|annual leave|leave|lembur|cuti|payroll|ot)\b/i, "Hours /ot and time off /leave", "linked calendar chat"],
+  ["Income", /\b(income|pendapatan|pemasukan)\b/i, "Read workbook /income last", "linked chat · read only"],
+  ["Goals", /\b(savings?|goals?|tabungan)\b/i, "Savings targets /goals", "linked group · synced ledger"],
+  ["Food Diary", /\b(food|meals?|calories|kcal|lunch|dinner|makan|kalori)\b/i, "Record food and diners /recap week", "diary members · sender chooses diners"],
+  ["Holiday", /\b(holiday|trips?|vacation|liburan|travel|flights?)\b/i, "Plan a trip /trip", "linked travel group"],
+  ["Productivity", /\b(todo|chores?|habits?|reminders?|pengingat)\b/i, "Tasks /todo and habits", "linked group"],
+  ["Invest", /\b(invest|portfolio|holdings|saham|stocks?)\b/i, "Review holdings /short", "portfolio chat · not a broker"],
+  ["Trade Twin", /\b(twin|compare strategies)\b/i, "Comparison feed", "owner only · paused"],
+  ["TradeBot", /\b(tradebot|trading|paper trade)\b/i, "Check strategy mode", "paired operator · verify mode first"],
+  ["Sell", /\b(sell|resale|jual|lapak)\b/i, "Draft a listing from a photo", "linked seller chat · review before posting"],
+  ["Project Status", /\b(project status|revenue|product metrics|launch metrics)\b/i, "Product results", "paired reader"],
+  ["ReachPilot", /\b(reachpilot|outreach|jobs?|applications?|automation|approvals?|lamaran|job offer)\b/i, "Work queue /ahead", "linked operator · check action result"],
+  ["GlowBot", /\b(glowbot|assistant|drafts?|saved links)\b/i, "Notes and drafts /notes", "private owner tools"],
+  ["Morrow", /\b(digest|headlines|news|berita)\b/i, "News /find", "readers · publication by operator"],
+  ["Nadaku", /\b(hsk|mandarin|chinese|nadaku)\b/i, "Study /lessons", "individual learner"],
+  ["Cairn", /\b(cairn|handoffs?|computers?|sessions?)\b/i, "Status /tasks and decisions", "paired chat · computer actions via /do"],
+];
+export function botGuide(query = '') {
+  const term = query.trim().toLowerCase();
+  const matches = BOT_GUIDE.filter(([name, keywords]) => !term || keywords.test(term) || name.toLowerCase() === term);
+  const intro = term && !matches.length ? 'No clear match. /bots lists the available roles.' : 'Where to go · intended operators, not a live access audit';
+  return [intro, ...matches.map(([name, , job, access]) => `${name} — ${job}\n  ${access}`),
+    'Cairn recommends only. Open the matching bot to act. No data is forwarded.'].join('\n');
+}
+function botHint(title) {
+  const target = BOT_GUIDE.find(([, keywords]) => keywords.test(title));
+  return target && target[0] !== 'Cairn' ? ` → ${target[0]}` : '';
+}
+
 const HELP =
   "<b>Cairn's status</b>\n" +
   "One report a day, and these any time:\n" +
   "/status · every computer at a glance\n" +
   "/today · the day\n" +
   "/live · sessions running\n" +
+  "/bots · who does what, or /bots food for a match\n" +
   "/tasks · what is open\n" +
   "/handoffs · between the computers\n" +
   "\n" +
@@ -496,7 +533,8 @@ function openLines(model, room) {
   if (open.titles.length && begin(`<b>Open</b> · ${plural(open.total, "task")}`)) {
     let shown = 0;
     for (const title of open.titles) {
-      if (!add(DOT + escapeHtml(title))) break;
+      const line = DOT + escapeHtml(title);
+      if (!add(line + botHint(title)) && !add(line)) break;
       shown += 1;
     }
     if (open.total > shown) lines.push(`+${open.total - shown} more: /tasks`);
@@ -2040,6 +2078,8 @@ async function hook(request, env, fetchImpl, now) {
   if (start || (views[name] && !rest)) {
     const again = Number.isInteger(update.update_id) && (await secondTry(env, "update:" + update.update_id));
     await show(env, fetchImpl, now, start ? "all" : views[name], bot, from, null, again);
+  } else if (name === "bots" || name === "who" || name === "route") {
+    await say(botGuide(rest));
   } else if (name === "help") {
     const kept = part(await load(env, "alerted"));
     await say(HELP, { parse_mode: "HTML", reply_markup: helpKeys(kept.off) });
