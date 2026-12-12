@@ -1219,7 +1219,7 @@ class WorkerTest(unittest.TestCase):
 
     def test_bot_guide_is_paired_and_read_only(self):
         out = self.run_steps([*TWO, message(42, "/bots meal"), message(42, "/bots"), message(666, "/bots")])
-        meal, guide, stranger = out[-3:]
+        meal, guide, stranger = out["results"][len(TWO):]
         self.assertIn("Food Diary", meal["sent"][0]["body"]["text"])
         self.assertNotIn("Overtime", meal["sent"][0]["body"]["text"])
         self.assertIn("ReachPilot", guide["sent"][0]["body"]["text"])
@@ -1284,7 +1284,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(caption[caption.index("<b>Open</b> · 4 tasks"):], [
             "<b>Open</b> · 4 tasks",
             "· Ship the importer",  # in progress comes first
-            "· Follow up &lt;Toyoplas&gt; approval",
+            "· Follow up &lt;Toyoplas&gt; approval → ReachPilot",
             "· Monday recap",
             "· Check the contract",
             "",
