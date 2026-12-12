@@ -75,7 +75,8 @@ def github(endpoint: str, payload: dict | None = None):
         command += ['-X', 'POST', '--input', '-']
     try:
         result = subprocess.run(command, input=json.dumps(payload) if payload else '',
-                                capture_output=True, encoding='utf8', timeout=20, check=True)
+                                capture_output=True, encoding='utf8', timeout=20, check=True,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         return json.loads(result.stdout)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ValueError('Check the GitHub CLI sign-in, repository access and connection. '

@@ -16,7 +16,7 @@ export function memoryView() {
       `<button class="btn primary" data-go="chat">Open chat</button>`)}
     <div class="space-stack card">
       <section><h2>Cairn Chat</h2>
-        <p>${folder ? "Turn on Use AI memory in Chat to recall recent facts and save decisions the model identifies. Leave it off for a private conversation." : "Open Cairn on your computer to enable automatic recall and saving in Chat."}</p>
+        <p>${folder ? "Turn on Use AI memory in Chat to recall recent facts and save decisions the model identifies. Leave it off to skip AI memory on new messages." : "Open Cairn on your computer to enable automatic recall and saving in Chat."}</p>
         <p class="muted">Facts become notes. Everyone with access to this brain or its memory connector can read them. Use a private brain.</p></section>
       <section><h2>Connect an assistant</h2>
         <details><summary>ChatGPT &amp; Claude on the web</summary>

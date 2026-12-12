@@ -265,6 +265,7 @@ export function renderView() {
   view.innerHTML = readOnlyBanner() + tabs + (pluginView
     ? `<div class="plugin-view" data-plugin-view="${esc(state.view)}"></div>`
     : (renderers[state.view] || home)());
+  focusPanels(view);
   if (onTabs) $('.hub-tabs [aria-current="page"]')?.focus({ preventScroll: true });
   if (kept) {
     const restored = document.getElementById(kept.id);
@@ -278,7 +279,6 @@ export function renderView() {
       }
     }
   }
-  focusPanels(view);
   wireSpaces();
   afterRender();
 }

@@ -210,7 +210,7 @@ export function chatView() {
         <div id="chat-notices">${aboutHtml(c)}${noticeHtml(c)}</div>
         <div class="chat-log" id="chat-log">${logHtml(c.thread)}</div>
         ${state.info.aiFolder ? `<label class="remember-choice"><input type="checkbox" id="remember-chat" ${c.remember ? "checked" : ""}>
-          Use AI memory · recall recent facts and save decisions to this brain</label>` : ""}
+          Use AI memory · recall and save facts across chats in this brain</label>` : ""}
         <form class="chat-form" id="chat-form">
           <textarea id="chat-input" rows="1" placeholder="Message ${esc(model.split("/").pop() || "OpenCode")}…" ${c.available ? "" : "disabled"}></textarea>
           ${running
