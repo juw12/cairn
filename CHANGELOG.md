@@ -3,6 +3,10 @@
 Every build of Cairn, newest first. Written from `docs/versions.json` by `scripts/make_changelog.py`;
 the app shows the same list under Version history.
 
+## Build 140 (2026-12-12): Show the local memory switch and Circle forms
+
+- The computer now shows Use AI memory and the forms to open or start a Circle. Build 139 had the tools but the page missed the local settings. Paired phones keep the same limits ([#149](https://github.com/juw12/cairn/pull/149))
+
 ## Build 139 (2026-12-12): AI memory, private Circles and a quieter workspace
 
 - Chat → Memory shows saved facts. Opt in to recall recent facts and save decisions from Cairn Chat, or connect a compatible assistant to that folder ([#148](https://github.com/juw12/cairn/pull/148))

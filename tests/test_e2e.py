@@ -376,6 +376,21 @@ class EndToEndTests(unittest.TestCase):
             context.close()
             self.assertEqual((day, notes, journal), (day, DEMO_NOTES, 10))
 
+    def test_local_and_paired_memory_and_circle_controls(self):
+        page = self.open()
+        for local in (True, False):
+            controls = page.evaluate("""async local => {
+                const { ServerStore } = await import('./store.js');
+                const { circlesView } = await import('./spaces.js');
+                const { chatView } = await import('./chat.js');
+                const state = window.cairn.state;
+                state.store = new ServerStore({ githubMove: local, aiFolder: '/test/ai-memory' });
+                state.info = await state.store.info();
+                state.store.chat = async () => ({ chats: [], models: [], available: false });
+                return [chatView().includes('id="remember-chat"'), circlesView().includes('id="circle-room"')];
+            }""", local)
+            self.assertEqual(controls, [local, local])
+
     def test_every_view_renders_without_errors(self):
         page = self.open()
         for view in VIEWS:

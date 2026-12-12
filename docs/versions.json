@@ -2,6 +2,14 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 140,
+      "date": "2026-12-12",
+      "title": "Show the local memory switch and Circle forms",
+      "changes": [
+        "The computer now shows Use AI memory and the forms to open or start a Circle. Build 139 had the tools but the page missed the local settings. Paired phones keep the same limits (#149)"
+      ]
+    },
+    {
       "build": 139,
       "date": "2026-12-12",
       "title": "AI memory, private Circles and a quieter workspace",

@@ -64,7 +64,7 @@ function circleBody(circle) {
 }
 
 export function circlesView() {
-  const local = state.info.mode === "server" && state.info.githubMove;
+  const local = state.info.mode === "server" && state.info.canMoveRepos;
   const intro = pageHead("Circles", "Invite friends to a private discussion. Only what you post goes into the shared thread.",
     active && local ? `<button class="btn" data-space="close">Switch Circle</button>` : "");
   if (active && local) return `<div class="space-page">${intro}${circleBody(active)}</div>`;
@@ -85,7 +85,7 @@ export function circlesView() {
 }
 
 async function circleRequest(action, data) {
-  if (busy || state.info.mode !== "server" || !state.info.githubMove) return;
+  if (busy || state.info.mode !== "server" || !state.info.canMoveRepos) return;
   busy = true;
   const store = state.store;
   const request = (payload) => store.request("POST", "api/circle", payload);
