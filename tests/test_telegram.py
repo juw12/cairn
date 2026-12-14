@@ -1233,6 +1233,8 @@ class WorkerTest(unittest.TestCase):
         self.assertIn("/status · every computer at a glance\n/today · the day\n", help_["sent"][0]["body"]["text"])  # a command a line
         self.assertEqual(labels(help_["sent"][0]["body"]["reply_markup"]), [["Status", "Live", "Tasks", "Handoffs"], ["Run a command", "Turn alerts off"]])
         self.assertIn("cairn telegram allow ask do", help_["sent"][0]["body"]["text"])
+        self.assertIn("Get 2 ideas: advice only", help_["sent"][0]["body"]["text"])
+        self.assertIn("Draft or check: tap Run", help_["sent"][0]["body"]["text"])
         self.assertLess(len(help_["sent"][0]["body"]["text"]), 1200)
         self.assertIn("/help lists what I take", other["sent"][0]["body"]["text"])
         # every command of the menu is one the bot takes, and the help names each: the two cannot drift apart
@@ -1497,7 +1499,7 @@ class WorkerTest(unittest.TestCase):
                               trouble(60, problems=["the brain has work that is not on GitHub yet"])])
         first, same, more, none, off, silent, state, on, back = out["results"][len(TWO):]
         self.assertEqual(first["sent"][0]["body"]["text"], "Needs a look: the session watcher stopped (Mac).")
-        self.assertEqual(labels(first["sent"][0]["body"]["reply_markup"]), [["Next steps", "Continue…"], ["Overview", "Turn alerts off"]])
+        self.assertEqual(labels(first["sent"][0]["body"]["reply_markup"]), [["Get 2 ideas", "Draft or check"], ["Overview", "Turn alerts off"]])
         self.assertEqual(same["sent"], [])
         self.assertEqual(more["sent"][0]["body"]["text"], "Needs a look: 1 check failed in today's sessions.")
         self.assertEqual((none["sent"], silent["sent"]), ([], []))
@@ -1543,16 +1545,28 @@ class WorkerTest(unittest.TestCase):
         body = sent["sent"][0]["body"]
         self.assertEqual(body["text"], "<b>Status:</b> importer ready")
         self.assertTrue(body["disable_notification"])
-        self.assertEqual(labels(body["reply_markup"]), [["Next steps", "Continue…"]])
+        self.assertEqual(labels(body["reply_markup"]), [["Get 2 ideas", "Draft or check"]])
         self.assertIn(["▶ 1", "▶ 2"], labels(live["sent"][0]["body"]["reply_markup"]))
         self.assertEqual(len(repeated["sent"]), 1)
         current = json.loads(out["kept"]["jobs"])
         self.assertEqual([(j["kind"], j["state"]) for j in current], [("ask", "queued"), ("do", "asked")])
         self.assertIn("Status: importer ready", current[0]["text"])
+        self.assertIn("Do not change anything", current[0]["text"])
         self.assertIn("2. in progress: importer", current[1]["text"])
         self.assertNotIn("other item", current[1]["text"])
         self.assertEqual(labels(chosen["sent"][1]["body"]["reply_markup"]), [["Run on Mac"], ["Cancel"]])
         self.assertFalse(any(job["kind"] == "do" for job in pending["body"]["jobs"]))
+
+    def test_draft_or_check_waits_for_run_even_on_old_messages(self):
+        tap = button(42, "f:continue", now=LATER, photo=False)
+        tap["body"]["callback_query"]["message"]["text"] = "Review the budget"
+        out = self.run_steps([*ABLE, tap, jobs()])
+        confirm, pending = out["results"][-2:]
+        preview = confirm["sent"][1]["body"]
+        self.assertIn("Review the budget", preview["text"])
+        self.assertIn("Tap Run to start or Cancel to skip", preview["text"])
+        self.assertEqual(labels(preview["reply_markup"]), [["Run on Mac"], ["Cancel"]])
+        self.assertEqual(pending["body"]["jobs"], [])
 
     def test_a_computer_says_one_thing_in_the_chat(self):
         say = lambda text, headers=MAC_AUTH, **more: {"method": "POST", "path": "/say", "headers": headers, "body": {"text": text, **more}, "now": LATER}  # noqa: E731
@@ -1598,7 +1612,7 @@ class WorkerTest(unittest.TestCase):
         under = closed["sent"][0]["body"]
         self.assertEqual((closed["sent"][0]["method"], under["message_id"]), ("editMessageText", 500))
         self.assertEqual(under["text"], "Send the reminder to the supplier?\n\n<b>You answered:</b> idk, you decide\nI kept the draft. Nothing was sent.")
-        self.assertEqual(labels(under["reply_markup"]), [["Next steps", "Continue…"]])
+        self.assertEqual(labels(under["reply_markup"]), [["Get 2 ideas", "Draft or check"]])
         self.assertEqual(empty["body"], {"asks": []})
         self.assertEqual([call["method"] for call in late["sent"]], ["answerCallbackQuery"])
         self.assertEqual(late["sent"][0]["body"]["text"], "This one is settled already.")
