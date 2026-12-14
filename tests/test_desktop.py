@@ -1,4 +1,4 @@
-﻿"""One-click sync, the desktop app's API and its first-run choices. Uses only temp folders."""
+"""One-click sync, the desktop app's API and its first-run choices. Uses only temp folders."""
 
 import hashlib
 import http.client
@@ -917,6 +917,19 @@ class SyncFailureNoticeTests(unittest.TestCase):
             self.assertEqual(app.sync_failures, 0)
             app.sync_once()
         self.assertEqual(app.tray.notify.call_count, 1, "one failure after a good pass is quiet again")
+
+    def test_a_sync_that_stays_down_is_shown_once_in_six_hours_not_on_every_pass(self):
+        failure = desktop.SyncError("git timed out after 20 s")
+        passes = desktop.SYNC_FAILS_BEFORE_NOTICE + desktop.SYNC_NOTICE_AGAIN  # 39: six and a half hours of failed passes
+        app = self.make_app([failure] * passes)
+        with mock.patch.object(desktop, "log"):
+            for _ in range(passes - 1):
+                app.sync_once()
+            self.assertEqual(app.tray.notify.call_count, 1, "it was one notice on every pass from the third on")
+            app.sync_once()
+        self.assertEqual(app.tray.notify.call_count, 2)
+        self.assertIn(f"{passes} passes in a row", app.tray.notify.call_args.args[1])
+        self.assertEqual(app.sync_failures, passes)
 
     def test_the_count_goes_where_the_telegram_report_reads_it(self):
         failure = desktop.SyncError("git timed out after 20 s")
