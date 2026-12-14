@@ -172,6 +172,20 @@ Redeploy with `npx wrangler deploy -c wrangler.telegram.toml` from this folder. 
 older one writes the bot's profile and switches the buttons on by itself, at its next hourly run or
 the first status it is handed; `cairn telegram profile` does it at once.
 
+**The daily report by mail as well (optional).** Set two secrets and the report that goes to the chat
+at the chosen hour is also mailed, once a day, with the same lines (no picture, no buttons):
+
+```
+npx wrangler secret put MAIL_URL -c wrangler.telegram.toml       # a relay that takes {secret, subject, html} and answers {ok}
+npx wrangler secret put MAIL_SECRET -c wrangler.telegram.toml    # the word that relay asks for
+```
+
+The relay decides who gets the mail: the Worker sends no address, so use one that can write to your own
+address only (a Google Apps Script web app that calls `MailApp.sendEmail` to its owner is enough). Only
+the daily report is mailed: not a report asked for with `/send` or a button, not what a computer says
+or asks. The day is marked before the mail leaves, so there is never a second one, and a mail that
+fails costs the mail, never the report. Delete the two secrets and it stops.
+
 ## Setup (about 10 minutes, free)
 
 1. **Worker**, from this folder with Node installed:

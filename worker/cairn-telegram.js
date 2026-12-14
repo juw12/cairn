@@ -22,7 +22,7 @@
 //   GET  /asks      (the same)                                         the open questions, and the button pressed on each
 //   POST /asks/done (the same)                      {id, text}         what came of an answer, written under the question
 //   POST /hook      (Telegram)                      /start <code>, the commands, a question, and the buttons
-//   cron, hourly                                                       the daily report; the profile, once
+//   cron, hourly                                                       the daily report (by mail too, when set); the profile, once
 //
 // The chat can also ask and tell: a question (plain words, or /ask) goes to a computer that is on, whose
 // own AI app answers it; /do has a computer carry something out, after a press on a button; /run starts
@@ -38,6 +38,7 @@
 // nobody let in, send to any other chat, or show the bot token again once it is saved.
 //
 // Settings: a KV namespace bound as STORE, and the secret CAIRN_KEY (`npx wrangler secret put CAIRN_KEY`).
+// Optional: the secrets MAIL_URL and MAIL_SECRET, and the daily report also goes by mail (mailReport).
 
 import { FACES, COVERAGE, PHOTO } from "./cairn-telegram-art.js";
 
@@ -1293,17 +1294,21 @@ export function report(status, now) {
 }
 
 // Sends a view as a new message, or puts it in place of the message a button was pressed under.
-async function show(env, fetchImpl, now, view, bot, chatId, messageId = null, wordsOnly = false) {
+// `kept`, when given, is handed the lines that went out (HTML), for the day's mail.
+async function show(env, fetchImpl, now, view, bot, chatId, messageId = null, wordsOnly = false, kept = null) {
   const model = picture(await everything(env), now);
   if (view === "all") {
     model.questions = await untapped(env, now).catch(() => []);
     model.untapped = model.questions.map((ask) => ask.text);
   }
   if (!model.pcs.length) {
-    const answer = await telegram(fetchImpl, bot.token, "sendMessage", { chat_id: chatId, text: report(model.legacy, now), reply_markup: followKeys, disable_web_page_preview: true });
+    const words = report(model.legacy, now);
+    if (kept) kept.lines = escapeHtml(words);
+    const answer = await telegram(fetchImpl, bot.token, "sendMessage", { chat_id: chatId, text: words, reply_markup: followKeys, disable_web_page_preview: true });
     return answer.ok ? { sent: true } : { sent: false, why: String(answer.description || "telegram_refused") };
   }
   const made = await compose(model, view, !wordsOnly);
+  if (kept) kept.lines = made.caption;
   let answer = { ok: false };
   if (made.png && messageId !== null) {
     answer = await telegramForm(
@@ -1330,10 +1335,30 @@ async function show(env, fetchImpl, now, view, bot, chatId, messageId = null, wo
   return answer.ok ? { sent: true, view: made.view } : { sent: false, why: String(answer.description || "telegram_refused") };
 }
 
-async function sendReport(env, fetchImpl, now, view = "all", wordsOnly = false) {
+async function sendReport(env, fetchImpl, now, view = "all", wordsOnly = false, kept = null) {
   const [bot, chat] = await Promise.all([load(env, "bot"), load(env, "chat")]);
   if (!bot || !chat) return { sent: false, why: "not_paired" };
-  return show(env, fetchImpl, now, view, bot, chat.id, null, wordsOnly);
+  return show(env, fetchImpl, now, view, bot, chat.id, null, wordsOnly, kept);
+}
+
+// The day's report by mail as well, for an owner who also reads mail. Only when both secrets are set:
+// MAIL_URL, a relay that can write to its owner's own address and to nobody else, and MAIL_SECRET, the
+// word that relay asks for. It takes {secret, subject, html} and answers {ok}. One mail a day with the
+// lines the chat got, and never a second one: the day is marked before the mail leaves, so a mail whose
+// outcome is unclear is not sent again. Only the daily report is mailed; nothing else here writes mail.
+export async function mailReport(env, fetchImpl, day, lines) {
+  if (!env.MAIL_URL || !env.MAIL_SECRET) return { mailed: false, why: "not_set" };
+  if (!lines) return { mailed: false, why: "nothing_to_mail" };
+  const before = await load(env, "mailed");
+  if (before && before.day === day) return { mailed: false, why: "already_mailed" };
+  await save(env, "mailed", { day });
+  const response = await fetchImpl(env.MAIL_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ secret: env.MAIL_SECRET, subject: `Cairn daily report, ${day}`, html: String(lines).replace(/\n/g, "<br>\n") }),
+  });
+  const answer = await response.json().catch(() => ({}));
+  return answer.ok ? { mailed: true } : { mailed: false, why: String(answer.error || "relay_refused") };
 }
 
 // A free Worker has little processor time, and a request that runs out of it is cut off with nothing
@@ -2358,8 +2383,12 @@ export async function daily(env, fetchImpl = fetch, now = Date.now()) {
   const [bot, chat] = await Promise.all([load(env, "bot"), load(env, "chat")]);
   if (!bot || !chat) return { sent: false, why: "not_paired" };
   const again = await secondTry(env, "daily:" + local.day);
-  const result = await sendReport(env, fetchImpl, now, "all", again);
-  if (result.sent) await save(env, "sent", { day: local.day });
+  const kept = {};
+  const result = await sendReport(env, fetchImpl, now, "all", again, kept);
+  if (result.sent) {
+    await save(env, "sent", { day: local.day });
+    await mailReport(env, fetchImpl, local.day, kept.lines).catch(() => null); // a mail that fails costs the mail, never the report
+  }
   return result;
 }
 

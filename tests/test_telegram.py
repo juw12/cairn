@@ -728,6 +728,7 @@ async ([source, steps, key]) => {
   const results = [];
   for (const step of steps) {
     const sent = [];
+    if (step.env) Object.assign(env, step.env);  // settings of the Worker, as `wrangler secret put` would set them
     const fakeFetch = async (url, init) => {
       const method = url.split("/").pop();
       let body = {};
@@ -1183,6 +1184,45 @@ class WorkerTest(unittest.TestCase):
         caption = next_due["sent"][0]["body"]["caption"].splitlines()
         self.assertEqual(caption[1], "Every computer is quiet.")
         self.assertEqual(caption[2:4], ["", "<b>ASUS</b> quiet since 11-13 19:00 (26 h ago)"])
+
+    def test_the_daily_report_is_also_mailed_once_a_day_when_a_relay_is_set(self):
+        relay = {"MAIL_URL": "https://mail.example/relay/exec", "MAIL_SECRET": "the-relay-asks-for-this"}
+        out = self.run_steps([
+            *TWO,
+            {"daily": True, "now": T0 + 2 * HOUR, "env": relay},
+            {"daily": True, "now": T0 + 3 * HOUR},
+            {"method": "POST", "path": "/send", "headers": AUTH, "now": T0 + 4 * HOUR},
+            {"daily": True, "now": T0 + 26 * HOUR},
+        ])
+        due, again, by_hand, next_day = out["results"][len(TWO):]
+        self.assertEqual(due["result"], {"sent": True, "view": "all"})
+        self.assertEqual([call["method"] for call in due["sent"]], ["sendPhoto", "exec"])
+        chat, mail = due["sent"]
+        self.assertEqual(mail["url"], relay["MAIL_URL"])
+        self.assertEqual(mail["body"]["secret"], relay["MAIL_SECRET"])
+        self.assertEqual(mail["body"]["subject"], "Cairn daily report, 2026-11-13")
+        self.assertEqual(mail["body"]["html"], chat["body"]["caption"].replace("\n", "<br>\n"))  # the lines the chat got
+        self.assertEqual(sorted(mail["body"]), ["html", "secret", "subject"])  # no address: the relay writes to its owner only
+        self.assertEqual(again["sent"], [])  # the same day: no second report, no second mail
+        self.assertEqual([call["method"] for call in by_hand["sent"]], ["sendPhoto"])  # a report asked for by hand is not mailed
+        self.assertEqual([call["method"] for call in next_day["sent"]], ["sendPhoto", "exec"])
+        self.assertEqual(next_day["sent"][1]["body"]["subject"], "Cairn daily report, 2026-11-14")
+        self.assertEqual(json.loads(out["kept"]["mailed"]), {"day": "2026-11-14"})
+
+    def test_a_mail_that_fails_costs_the_mail_and_is_never_sent_twice(self):
+        relay = {"MAIL_URL": "https://mail.example/relay/exec", "MAIL_SECRET": "the-relay-asks-for-this"}
+        out = self.run_steps([
+            *TWO,
+            {"daily": True, "now": T0 + 2 * HOUR, "env": relay, "refuse": "exec"},
+            {"forget": "sent"},  # as if the run was cut off before it marked the report as sent
+            {"daily": True, "now": T0 + 3 * HOUR},
+        ])
+        refused, _, second = out["results"][len(TWO):]
+        self.assertEqual(refused["result"], {"sent": True, "view": "all"})  # the report itself went
+        self.assertEqual([call["method"] for call in refused["sent"]], ["sendPhoto", "exec"])
+        self.assertEqual(second["result"]["sent"], True)
+        self.assertNotIn("exec", [call["method"] for call in second["sent"]])  # the day was marked before the mail left
+        self.assertEqual(json.loads(out["kept"]["sent"]), {"day": "2026-11-13"})
 
     def test_a_picture_telegram_refuses_does_not_cost_the_report(self):
         out = self.run_steps([
