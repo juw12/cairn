@@ -746,6 +746,9 @@ async ([source, steps, key]) => {
       }
       sent.push({ url, method, body });
       const refused = [].concat(step.refuse || []).includes(method);
+      if (method === 'sendMediaGroup' && !refused) {
+        return Response.json({ok: true, result: body.media.map((_, i) => ({message_id: 501 + i}))});
+      }
       const result = { username: "cairn_status_bot", id: 77, message_id: 500, url: "https://cairn-telegram.example.workers.dev/hook", total_count: step.photos || 0 };
       return new Response(JSON.stringify(refused ? { ok: false, description: step.description || "" } : { ok: true, result }));
     };
@@ -1630,6 +1633,23 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(sum(len(result["sent"]) for result in (empty, long, wrong, nobody)), 0)
         unpaired = self.run_steps([SETUP, ASUS, say("hello", AUTH)])["results"][-1]
         self.assertEqual((unpaired["status"], unpaired["sent"]), (409, []))
+
+    def test_daily_pilot_album(self):
+        png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+KDvYAAAAAElFTkSuQmCC'
+        body = {'caption': 'Two pilots', 'photos': [png] * 3}
+        send = {'method': 'POST', 'path': '/pilot-album', 'headers': MAC_AUTH, 'now': LATER, 'body': body}
+        steps = [*TWO, dict(send, body={'photos': []}), dict(send, refuse='sendMediaGroup'), send, send,
+                 dict(send, now=LATER + 24 * HOUR)]
+        bad, refused, first, duplicate, tomorrow = self.run_steps(steps)['results'][len(TWO):]
+        self.assertEqual([s['status'] for s in [bad, refused, first, duplicate, tomorrow]], [400, 502, 200, 200, 200])
+        self.assertEqual(duplicate['sent'], [])
+        self.assertEqual(len(tomorrow['sent']), 1)
+        album = first['sent'][0]['body']
+        self.assertEqual(album['chat_id'], 42)
+        self.assertTrue(album['protect_content'])
+        self.assertEqual(album['media'][0]['caption'], 'Two pilots')
+        for i in range(3):
+            self.assertEqual(album[f'photo{i}']['type'], 'image/png')
 
     def test_quiet_words_of_one_day_share_one_message(self):
         say = lambda text, now=LATER, quiet=True, **more: {"method": "POST", "path": "/say", "headers": MAC_AUTH, "body": {"text": text, "quiet": quiet}, "now": now, **more}  # noqa: E731

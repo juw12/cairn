@@ -18,6 +18,7 @@
 //   GET  /jobs      (key, or a computer's own key)  ?machine=          what the chat asked this computer to do
 //   POST /jobs/taken, /jobs/done  (the same)        {id, ok, text}     it started on one; its answer, for the chat
 //   POST /say       (the same)                      {text, quiet}      say one thing in the chat; quiet words of a day share one message
+//   POST /pilot-album (the same)                    {caption, photos}  three PNGs to the paired chat, once per WIB day
 //   POST /ask       (the same)                      {id, text, choices}  ask the chat a question, a button for each choice
 //   GET  /asks      (the same)                                         the open questions, and the button pressed on each
 //   POST /asks/done (the same)                      {id, text}         what came of an answer, written under the question
@@ -215,7 +216,9 @@ async function telegramForm(fetchImpl, token, method, fields, file) {
   for (const [name, value] of Object.entries(fields)) {
     if (value !== undefined && value !== null) form.append(name, typeof value === "string" ? value : JSON.stringify(value));
   }
-  form.append(file.field, new Blob([file.bytes], { type: file.type }), file.name);
+  for (const part of Array.isArray(file) ? file : [file]) {
+    form.append(part.field, new Blob([part.bytes], { type: part.type }), part.name);
+  }
   const response = await fetchImpl(`${TELEGRAM}/bot${token}/${method}`, { method: "POST", body: form });
   return response.json().catch(() => ({ ok: false }));
 }
@@ -1967,6 +1970,35 @@ async function showAsk(fetchImpl, token, method, body, ask, under) {
   return answer.ok || !/pars|entit|too long/i.test(String(answer.description || "")) ? answer : telegram(fetchImpl, token, method, { ...body, text: shown.plain }, true);
 }
 
+async function pilotAlbum(request, env, fetchImpl, now) {
+  const invalid = () => json({ error: "bad_album" }, 400);
+  if (Number(request.headers.get("content-length")) > 3200000) return invalid();
+  const data = await request.json().catch(() => null);
+  if (!Array.isArray(data?.photos) || data.photos.length !== 3 || typeof data.caption !== "string" || data.caption.length > 950) return invalid();
+  const to = await paired(env);
+  if (!to || !/^\d+$/.test(String(to.chat.id))) return json({ error: "not_paired" }, 409);
+  const day = clock(now, 420).day;
+  const previous = await load(env, "pilot-album");
+  if (previous?.day === day) return json({ ok: true, duplicate: true, count: previous.count });
+  const files = [];
+  for (const encoded of data.photos) {
+    if (typeof encoded !== "string" || encoded.length > 1000000 || !encoded.startsWith("iVBORw0KGgo")) return invalid();
+    let bytes;
+    try { bytes = bytesOf(encoded); } catch { return invalid(); }
+    if (bytes.length < 40) return invalid();
+    const field = `photo${files.length}`;
+    files.push({ field, name: `${field}.png`, type: "image/png", bytes });
+  }
+  if (!(await mayTalk(env, now))) return json({ error: "too_many_today" }, 429);
+  const media = files.map(({ field }, i) => ({ type: "photo", media: `attach://${field}`, ...(i ? {} : { caption: data.caption }) }));
+  const result = await telegramForm(fetchImpl, to.bot.token, "sendMediaGroup", {
+    chat_id: String(to.chat.id), protect_content: true, media,
+  }, files);
+  if (!result.ok || !Array.isArray(result.result) || result.result.length !== 3) return json({ error: "album_not_confirmed" }, 502);
+  await save(env, "pilot-album", { day, count: 3 });
+  return json({ ok: true, count: 3 });
+}
+
 async function sayIt(request, env, fetchImpl, now) {
   const input = await request.json().catch(() => ({}));
   const text = typeof input.text === "string" ? input.text.trim() : "";
@@ -2369,6 +2401,7 @@ export async function handle(request, env, fetchImpl = fetch, now = Date.now(), 
   if (route === "POST /jobs/taken") return jobMove(request, env, who, fetchImpl, now, false);
   if (route === "POST /jobs/done") return jobMove(request, env, who, fetchImpl, now, true);
   if (route === "POST /say") return sayIt(request, env, fetchImpl, now);
+  if (route === "POST /pilot-album") return pilotAlbum(request, env, fetchImpl, now);
   if (route === "POST /ask") return askIt(request, env, who, fetchImpl, now);
   if (route === "GET /asks") return asksFor(env, now);
   if (route === "POST /asks/done") return askDone(request, env, fetchImpl, now);
