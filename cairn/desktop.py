@@ -49,6 +49,9 @@ SYNC_FIRST_SECONDS = 60
 # Background passes that may fail quietly before Juwen is told (the ASUS went six hours without a
 # live sync on 2026-11-21 and fifteen on 2026-11-22 with nothing on the screen).
 SYNC_FAILS_BEFORE_NOTICE = 3
+# After that notice, one more only every this many failed passes (6 hours). It was one on every pass:
+# a notice every 10 minutes for as long as the sync was down (fifteen in a row on 2026-12-14).
+SYNC_NOTICE_AGAIN = 36
 SYNC_EVERY_SECONDS = 10 * 60
 UPDATE_FIRST_SECONDS = 60
 UPDATE_EVERY_SECONDS = 20 * 60
@@ -1118,12 +1121,13 @@ class DesktopApp:
             self.sync_failed(str(error), manual)
 
     def sync_failed(self, error: str, manual: bool = False) -> None:
-        """Count a failed pass. A manual one is shown at once; background ones from the third in a row on,
-        so a brain that stopped syncing is never only a line in the log."""
+        """Count a failed pass. A manual one is shown at once; background ones at the third in a row, so a
+        brain that stopped syncing is never only a line in the log, and then once in six hours: the same
+        notice on every pass is noise, and the count stays on the page and in the Telegram report."""
         self.sync_failures = getattr(self, "sync_failures", 0) + 1
         count = self.sync_failures
         self.say_sync_failures()
-        if not manual and count < SYNC_FAILS_BEFORE_NOTICE:
+        if not manual and (count < SYNC_FAILS_BEFORE_NOTICE or (count - SYNC_FAILS_BEFORE_NOTICE) % SYNC_NOTICE_AGAIN):
             return
         title = "Cairn couldn't sync" if manual else f"Cairn has not synced for {count} passes in a row"
         if not self.tray:
