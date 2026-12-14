@@ -61,7 +61,7 @@ long it stays open. Close the task or press the button and it is gone from the n
 
 When something new needs a look (the watcher stopped, the brain is not on GitHub, a check failed) the
 bot says so by itself, once: not again for 12 hours, six messages a day at most, and not at all after
-`/alerts off`.
+`/alerts off`. A problem with another figure in it ("processor 88% busy", then 87%) is the same problem.
 
 ## Ask and tell
 
@@ -119,6 +119,10 @@ changed in the chat until a computer closed the question with `told`. A question
 of 28 characters; twelve can be open at a time, and one nobody closed is forgotten after a week. The
 computers say and ask forty times a day at most, all together, so a program that went wrong cannot
 fill the chat. Anything that looks like a key is taken out of the words before they leave the computer.
+
+What is said with `--quiet` does not ring, and the quiet words of one day share one message: the first
+is sent, each further one is added to it. So the chat gets one message a day about finished work, not
+one for every piece of it. Words said without `--quiet` ring and stay a message of their own.
 
 **A question is always one press to answer** (build 137). A question that came without choices gets
 Yes and No. `cairn telegram say` refuses words that end in a question mark and names `ask`, so no

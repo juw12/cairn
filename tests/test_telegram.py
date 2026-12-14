@@ -1549,9 +1549,18 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(back["sent"][0]["body"]["text"], "Needs a look: the brain has work that is not on GitHub yet (Mac).")
 
     def test_alerts_stop_at_six_a_day(self):
-        trouble = lambda at: hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, now=T0 + at * MINUTE, problems=[f"problem number {at}"])  # noqa: E731
+        trouble = lambda at: hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, now=T0 + at * MINUTE, problems=[f"problem {'abcdefgh'[at - 1]}"])  # noqa: E731
         out = self.run_steps([*TWO, *[trouble(at) for at in range(1, 9)]])
         self.assertEqual([len(result["sent"]) for result in out["results"][len(TWO):]], [1, 1, 1, 1, 1, 1, 0, 0])
+
+    def test_the_same_problem_with_another_figure_in_it_is_said_once(self):
+        # 2026-12-01: "processor 75% busy", then 74%, 73%, 73%, 71%, ten minutes apart, were five messages
+        busy = lambda at, percent: hand_over("MacBook Pro 15,4", "Mac", headers=MAC_AUTH, now=T0 + at * MINUTE,  # noqa: E731
+                                             problems=[f"the load is over the limit: processor {percent}% busy on average over the last 60 min (limit 75%)"])
+        out = self.run_steps([*TWO, busy(10, 75), busy(20, 74), busy(30, 73), busy(40, 73), busy(13 * 60, 71)])["results"][len(TWO):]
+        self.assertEqual([len(result["sent"]) for result in out], [1, 0, 0, 0, 1])  # again after half a day, with the figure of then
+        self.assertEqual(out[0]["sent"][0]["body"]["text"], "Needs a look: the load is over the limit: processor 75% busy on average over the last 60 min (limit 75%) (Mac).")
+        self.assertIn("processor 71% busy", out[4]["sent"][0]["body"]["text"])
 
     def test_nothing_is_sent_before_a_chat_is_paired(self):
         out = self.run_steps([SETUP, ASUS, {"daily": True, "now": T0 + 2 * HOUR}, {"method": "POST", "path": "/send", "headers": AUTH}])
@@ -1621,6 +1630,26 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(sum(len(result["sent"]) for result in (empty, long, wrong, nobody)), 0)
         unpaired = self.run_steps([SETUP, ASUS, say("hello", AUTH)])["results"][-1]
         self.assertEqual((unpaired["status"], unpaired["sent"]), (409, []))
+
+    def test_quiet_words_of_one_day_share_one_message(self):
+        say = lambda text, now=LATER, quiet=True, **more: {"method": "POST", "path": "/say", "headers": MAC_AUTH, "body": {"text": text, "quiet": quiet}, "now": now, **more}  # noqa: E731
+        out = self.run_steps([*TWO, say("Closed 2 tasks."), say("Parked: the budget review."), say("Ring me.", quiet=False), say("Drafted the reminder."),
+                              say("The message is gone.", refuse="editMessageText", description="Bad Request: message to edit not found"),
+                              say("x" * 3490), say("A new day.", now=LATER + 24 * HOUR)])
+        results = out["results"][len(TWO):]
+        first, second, loud, third, gone, full, tomorrow = results
+        self.assertEqual([result["status"] for result in results], [200] * 7)
+        self.assertEqual([[call["method"] for call in result["sent"]] for result in results],
+                         [["sendMessage"], ["editMessageText"], ["sendMessage"], ["editMessageText"], ["editMessageText", "sendMessage"], ["sendMessage"], ["sendMessage"]])
+        self.assertTrue(first["sent"][0]["body"]["disable_notification"])
+        added = second["sent"][0]["body"]
+        self.assertEqual((added["chat_id"], added["message_id"], added["text"]), (42, 500, "Closed 2 tasks.\n\n<b>Parked:</b> the budget review."))
+        self.assertEqual(labels(added["reply_markup"]), [["Get 2 ideas", "Draft or check"]])
+        self.assertNotIn("disable_notification", loud["sent"][0]["body"])  # words that ring stay a message of their own
+        self.assertEqual(third["sent"][0]["body"]["text"], "Closed 2 tasks.\n\n<b>Parked:</b> the budget review.\n\nDrafted the reminder.")
+        self.assertEqual((gone["sent"][1]["body"]["text"], gone["sent"][1]["body"]["disable_notification"]), ("The message is gone.", True))
+        self.assertEqual(full["sent"][0]["body"]["text"], "x" * 3490)  # no room left under the one before
+        self.assertEqual(json.loads(out["kept"]["notes"]), {"day": "2026-11-14", "message": 500, "lines": ["A new day."]})
 
     def ask(self, id="send-reminder", text="Send the reminder to the supplier?", choices=("Send", "Skip", "idk, you decide"), headers=MAC_AUTH, now=LATER):
         return {"method": "POST", "path": "/ask", "headers": headers, "body": {"id": id, "text": text, "choices": list(choices)}, "now": now}

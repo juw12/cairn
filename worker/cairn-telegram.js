@@ -17,7 +17,7 @@
 //   GET  /state     (key, or a computer's own key)                     what is held here (never the token)
 //   GET  /jobs      (key, or a computer's own key)  ?machine=          what the chat asked this computer to do
 //   POST /jobs/taken, /jobs/done  (the same)        {id, ok, text}     it started on one; its answer, for the chat
-//   POST /say       (the same)                      {text, quiet}      say one thing in the chat
+//   POST /say       (the same)                      {text, quiet}      say one thing in the chat; quiet words of a day share one message
 //   POST /ask       (the same)                      {id, text, choices}  ask the chat a question, a button for each choice
 //   GET  /asks      (the same)                                         the open questions, and the button pressed on each
 //   POST /asks/done (the same)                      {id, text}         what came of an answer, written under the question
@@ -1442,7 +1442,7 @@ async function off(env, fetchImpl) {
   const bot = await load(env, "bot");
   if (bot) await telegram(fetchImpl, bot.token, "deleteWebhook", {});
   const computers = part(await load(env, "computers"));
-  const names = ["bot", "pair", "chat", "status", "sent", "computers", "waiting", "asked", "profile", "jobs", "alerted", ...Object.keys(computers).map((id) => "pc:" + id)];
+  const names = ["bot", "pair", "chat", "status", "sent", "computers", "waiting", "asked", "profile", "jobs", "alerted", "notes", ...Object.keys(computers).map((id) => "pc:" + id)];
   await Promise.all(names.map((key) => env.STORE.delete(key)));
   return json({ off: true });
 }
@@ -1838,6 +1838,11 @@ async function dropStale(env, fetchImpl, now) {
   return told;
 }
 
+// A problem is known by its words without the figures in them: "processor 88% busy" and, ten minutes
+// later, "processor 87% busy" are one problem, said once. (They were told apart by the figure, so a busy
+// computer filled the chat: five messages in fifty minutes on 2026-12-01.)
+const problemKey = (line) => line.toLowerCase().replace(/\d+(?:[.,:]\d+)*/g, "#");
+
 // Something new needs a look: said once, by itself, when a computer's status brings it. Not said again
 // for half a day, six times a day at most, and not at all after /alerts off.
 async function alert(env, fetchImpl, now, short, facts, several) {
@@ -1846,10 +1851,11 @@ async function alert(env, fetchImpl, now, short, facts, several) {
   const said = part(kept.said);
   const mine = (Array.isArray(facts.problems) ? facts.problems : []).map((problem) => words(problem, 120) + (several ? ` (${short})` : ""));
   const shared = (Array.isArray(facts.alerts) ? facts.alerts : []).map((entry) => words(entry, 120));
-  const fresh = [...mine, ...shared].filter((line) => line && !(said[line] && now - said[line] < ALERT_AGAIN_MS));
+  const known = (line) => [line, problemKey(line)].some((key) => said[key] && now - said[key] < ALERT_AGAIN_MS);
+  const fresh = [...mine, ...shared].filter((line, at, all) => line && !known(line) && all.findIndex((other) => problemKey(other) === problemKey(line)) === at);
   if (!fresh.length) return false;
   const times = (Array.isArray(kept.times) ? kept.times : []).filter((time) => now - time < DAY_MS);
-  for (const line of fresh) said[line] = now;
+  for (const line of fresh) said[problemKey(line)] = now;
   for (const line of Object.keys(said)) if (now - said[line] >= DAY_MS) delete said[line];
   const [bot, chat] = await Promise.all([load(env, "bot"), load(env, "chat")]);
   let sent = false;
@@ -1968,14 +1974,31 @@ async function sayIt(request, env, fetchImpl, now) {
   const to = await paired(env);
   if (!to) return json({ error: "not_paired" }, 409);
   if (!(await mayTalk(env, now))) return json({ error: "too_many_today" }, 429);
-  const sent = await telegram(fetchImpl, to.bot.token, "sendMessage", {
-    chat_id: to.chat.id,
-    text,
-    disable_web_page_preview: true,
-    reply_markup: followKeys,
-    ...(input.quiet ? { disable_notification: true } : {}),
-  });
+  const message = { chat_id: to.chat.id, disable_web_page_preview: true, reply_markup: followKeys };
+  const sent = input.quiet ? await sayQuietly(env, fetchImpl, to.bot.token, message, text, now) : await telegram(fetchImpl, to.bot.token, "sendMessage", { ...message, text });
   return sent.ok ? json({ ok: true }) : json({ error: "telegram_refused" }, 502);
+}
+
+// Quiet words are what was done, not what needs an answer. Those of one day (UTC, as the count above)
+// share one message: the first is sent without a ring, each further one is added to it under an empty
+// line. So the chat gets one message a day from its computers, not one for every piece of work (there
+// were thirty on 2026-12-14). A message that is full, or gone from the chat, is followed by a new one.
+// "notes": {day, message, lines}.
+async function sayQuietly(env, fetchImpl, token, message, text, now) {
+  const day = clock(now, 0).day;
+  const kept = part(await load(env, "notes"));
+  const lines = kept.day === day && kept.message && Array.isArray(kept.lines) ? kept.lines : [];
+  const all = [...lines, text];
+  if (lines.length && all.join("\n\n").length <= MAX_TEXT) {
+    const added = await telegram(fetchImpl, token, "editMessageText", { ...message, message_id: kept.message, text: all.join("\n\n") });
+    if (added.ok) {
+      await save(env, "notes", { day, message: kept.message, lines: all });
+      return added;
+    }
+  }
+  const sent = await telegram(fetchImpl, token, "sendMessage", { ...message, text, disable_notification: true });
+  if (sent.ok) await save(env, "notes", { day, message: part(sent.result).message_id || 0, lines: [text] });
+  return sent;
 }
 
 // Asking the same question again (same id, same words, same buttons) asks nothing new and keeps the
