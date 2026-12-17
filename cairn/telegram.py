@@ -76,7 +76,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import __version__, activity, chat, core, github_usage, limit, machine, publish, relay, runner, vibe, watch
+from . import __version__, activity, chat, cloudflare_usage, core, github_usage, limit, machine, publish, relay, runner, vibe, watch
 
 DEFAULT_HOUR = 21
 CHECK_SECONDS = 60  # how often the desktop app looks: for what the chat asked, and whether a hand-over is due
@@ -595,6 +595,13 @@ def facts(brain, app: dict | None = None, now: dt.datetime | None = None, load="
     if takes:
         found["can"] = takes
         found["actions"] = sorted(actions())
+    cf = cloudflare_usage.current(brain, now)
+    if cf:
+        found["cloudflare"] = cf
+        if cf["status"] in ("restricted", "limited"):
+            alerts.append(f"Cloudflare Observability ingestion is {cf['status']}")
+        elif cf["pct"] >= 80:
+            alerts.append(f"Cloudflare Observability: {cf['pct']}% of daily ingestion used")
     github = _github_facts(brain, now, alerts)
     if github:
         found["github"] = github
@@ -656,6 +663,9 @@ def text_of(found: dict) -> str:
     rest = []
     if found.get("tasks"):
         rest.append(f"Tasks: {found['tasks']['todo']} to do, {found['tasks']['doing']} in progress")
+    if found.get("cloudflare"):
+        cf = found["cloudflare"]
+        rest.append(f"Cloudflare: {cf['used']:,} of {cf['limit']:,} {cf['unit']} ({cf['pct']}%), resets 00:00 UTC")
     if found.get("github"):
         github = found["github"]
         rest.append(f"GitHub Actions: {github['used']:,} of {github['limit']:,} free minutes ({github['pct']}%)"

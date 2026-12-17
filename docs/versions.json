@@ -2,6 +2,14 @@
   "about": "One entry per build of the web app, newest first. build = the number in the service worker cache name (docs/sw.js). Add an entry with every change; scripts/make_changelog.py writes CHANGELOG.md from this file.",
   "releases": [
     {
+      "build": 141,
+      "date": "2026-12-17",
+      "title": "Cloudflare Observability daily usage",
+      "changes": [
+        "Vibe shows daily ingestion beside GitHub minutes. Home warns from 80%. The meter stops showing old totals at midnight UTC."
+      ]
+    },
+    {
       "build": 140,
       "date": "2026-12-12",
       "title": "Show the local memory switch and Circle forms",

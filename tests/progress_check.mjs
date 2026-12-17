@@ -1,6 +1,6 @@
 // Checks for docs/progress.js; run by tests/test_progress.py (needs Node).
 import assert from "node:assert/strict";
-import { MACHINE_FRESH_MIN, agentGroup, deviceChoice, deviceList, deviceNotes, deviceOf, estimateEffort, estimateProgress, formatMinutes, githubAccounts, githubBudget, githubFromNote, githubMoves, githubUsage, historyRemaining, limitOf, machineFromNote, machineReading, notesOfDevices, movePending, reportedProgress } from "../docs/progress.js";
+import { MACHINE_FRESH_MIN, agentGroup, cloudflareUsage, deviceChoice, deviceList, deviceNotes, deviceOf, estimateEffort, estimateProgress, formatMinutes, githubAccounts, githubBudget, githubFromNote, githubMoves, githubUsage, historyRemaining, limitOf, machineFromNote, machineReading, notesOfDevices, movePending, reportedProgress } from "../docs/progress.js";
 
 const log = (...entries) => entries.map(([time, kind, text]) => ({ time, kind, text }));
 
@@ -281,3 +281,16 @@ assert.equal(deviceChoice(computers, "Laptop"), null, "a broken kept value is no
 assert.equal(deviceChoice(computers, ["Gone"]), null);
 
 console.log("progress checks passed");
+
+const cfTime = Date.parse("2026-12-17T23:55:00Z");
+const cfNote = { path: "cloudflare-usage/observability.md", meta: {
+  cf_at: new Date(cfTime).toISOString(), cf_unit: "bytes", cf_used: 400000000, cf_limit: 500000000,
+} };
+assert.equal(cloudflareUsage([], cfTime), null);
+assert.equal(cloudflareUsage([cfNote], cfTime).level, "warn");
+assert.equal(cloudflareUsage([cfNote], cfTime).detail, "100 MB left");
+assert.equal(cloudflareUsage([cfNote], cfTime + 300000).stale, true);
+cfNote.meta.cf_used = 0;
+assert.equal(cloudflareUsage([cfNote], cfTime).pct, 0);
+cfNote.meta.cf_status = "restricted";
+assert.equal(cloudflareUsage([cfNote], cfTime).level, "over");

@@ -528,6 +528,16 @@ function openTasks(model) {
 // What is still open, under the overview. The daily report is the one reminder of it: nothing else is
 // sent for an open task or an unanswered question, however long it stays open. As many names as fit in
 // `room` characters; the rest is counted.
+function dailyCloudflare(shared) {
+  const cf = part(shared.cloudflare);
+  const at = Date.parse(cf.at);
+  const now = Date.now();
+  if (!Number.isFinite(at) || now < at || now - at > 7200000 || Math.floor(at / 86400000) !== Math.floor(now / 86400000)) return "";
+  const units = cf.unit === "events" ? "events" : "MB";
+  const amount = (n) => units === "events" ? count(n).toLocaleString("en-US") : +(count(n) / 1e6).toFixed(2);
+  return `${amount(cf.used)} of ${amount(cf.limit)} ${units} (${count(cf.pct)}%)`;
+}
+
 function openLines(model, room) {
   const lines = [];
   let left = room - 40; // the last line, "+12 more: /tasks", must always fit
@@ -633,6 +643,8 @@ export function captionDay(model) {
   if (live.length > 1) lines.push(...listed("Live", live).slice(0, -1), ...(more ? [`+${more} more`] : []), "");
   else if (live.length) lines.push(...listed("Live", live, more ? ` (+${more} more)` : ""));
   if (count(tasks.todo) || count(tasks.doing)) lines.push(escapeHtml(`Tasks: ${count(tasks.todo)} to do, ${count(tasks.doing)} in progress`));
+  const cf = dailyCloudflare(shared);
+  if (cf) lines.push(escapeHtml(`Cloudflare: ${cf}`));
   if (github.used !== undefined && github.used !== null) {
     lines.push(escapeHtml(`GitHub Actions: ${count(github.used).toLocaleString("en-US")} of ${count(github.limit).toLocaleString("en-US")} free minutes (${count(github.pct)}%)`));
   }
@@ -1119,6 +1131,8 @@ async function drawDay(model) {
   const rows = [];
   if (count(today.passed) || count(today.failed)) rows.push(["Checks", `${count(today.passed)} passed, ${count(today.failed)} failed`]);
   if (count(tasks.todo) || count(tasks.doing)) rows.push(["Tasks", `${count(tasks.todo)} to do, ${count(tasks.doing)} in progress`]);
+  const cf = dailyCloudflare(shared);
+  if (cf) rows.push(["Cloudflare", cf]);
   const hasGithub = github.used !== undefined && github.used !== null;
   const hasWeek = Array.isArray(shared.week) && shared.week.length > 0;
   const figuresTop = 110;

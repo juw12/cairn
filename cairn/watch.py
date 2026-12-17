@@ -38,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import activity, core, github_copy, github_usage, limit, machine, priority, vibe
+from . import activity, cloudflare_usage, core, github_copy, github_usage, limit, machine, priority, vibe
 from .brain import Brain, ConflictError
 
 IDLE_MINUTES = 30
@@ -1265,6 +1265,8 @@ def watch_once(brain: Brain, *, opencode: bool = True, vector: bool = True, ever
         messages.append("Laptop: load noted in machines/")
     if laptop and sync_activity(brain):
         messages.append("Laptop: the day's use noted in machines/")
+    if cloudflare_usage.sync(brain):
+        messages.append("Cloudflare: daily Observability usage updated")
     if github and github_usage.sync(brain):
         messages.append(f"GitHub: Actions minutes noted in {github_usage.FOLDER}/")
     # Other accounts are asked for by name, so they are noted even where the main one is left to another computer.
