@@ -445,3 +445,21 @@ export function formatMinutes(minutes) {
   if (!hours) return `${rest} min`;
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
+
+// Daily counts must never carry into the next UTC day, even before the watcher runs.
+export function cloudflareUsage(notes, now = Date.now()) {
+  const meta = notes.find((note) => note.path === "cloudflare-usage/observability.md")?.meta;
+  const at = Date.parse(meta?.cf_at);
+  const used = numberOrNull(meta?.cf_used);
+  const limit = numberOrNull(meta?.cf_limit);
+  if (!Number.isFinite(at) || used === null || used < 0 || !(limit > 0)) return null;
+  const stale = now < at || now - at > 7200000 || Math.floor(now / 86400000) !== Math.floor(at / 86400000);
+  const pct = Math.floor(100 * used / limit);
+  const level = meta.cf_status === "restricted" || meta.cf_status === "limited" || pct >= 100 ? "over"
+    : pct >= 90 ? "critical" : pct >= 80 ? "warn" : "ok";
+  const amount = (n) => meta.cf_unit === "events" ? `${n.toLocaleString()} events` :
+    n >= 1e9 ? `${+(n / 1e9).toFixed(3)} GB` : n >= 1e6 ? `${+(n / 1e6).toFixed(2)} MB` : `${n.toLocaleString()} B`;
+  const detail = meta.cf_status === "restricted" ? "Cloudflare is restricting ingestion"
+    : meta.cf_status === "limited" ? "Daily limit reached" : `${amount(Math.max(0, limit - used))} left`;
+  return { stale, at, pct, level, detail, amounts: `${amount(used)} of ${amount(limit)}` };
+}

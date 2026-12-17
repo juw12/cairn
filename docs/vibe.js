@@ -8,7 +8,7 @@ import { escapeHtml as esc } from "./md.js";
 import { $, $$, ask, icon, pageHead, plural, statusPill, toast, today } from "./ui.js";
 import { createNote, fileByPath, noteByPath, readOnly, saveNote, state, upsertFile } from "./state.js";
 import { renderNav, renderView } from "./app.js";
-import { agentGroup, deviceList, deviceNotes, deviceOf, estimateEffort, estimateProgress, formatMinutes, githubAccounts, githubBudget, githubMoves, machineReading, movePending } from "./progress.js";
+import { agentGroup, cloudflareUsage, deviceList, deviceNotes, deviceOf, estimateEffort, estimateProgress, formatMinutes, githubAccounts, githubBudget, githubMoves, machineReading, movePending } from "./progress.js";
 import { QUIET_MIN, compact, minutesText, recap, sessionState } from "./recap.js";
 import { chatReady } from "./chat.js";
 import { openShare } from "./share.js";
@@ -1326,6 +1326,24 @@ function cloudStrip() {
 // How much of the month's free GitHub Actions minutes are gone, from the notes the watcher leaves in github-usage/:
 // one meter for the main account and one for every other account that has notes of its own. Under them, where
 // this computer is signed in to several accounts, the one it pushes as.
+function cloudflareBlock() {
+  const meter = cloudflareUsage(state.notes);
+  if (!meter || meter.stale) {
+    const summary = meter ? "Waiting for a fresh reading" : "Not connected";
+    const text = meter ? `Last reading: ${new Date(meter.at).toLocaleString()}`
+      : "Windows: run python -m cairn.cloudflare_usage with your vault folder. Or set CAIRN_CF_ACCOUNT_ID and CAIRN_CF_READ_TOKEN (Observability Read) on the watcher computer. Keep credentials out of notes.";
+    return { summary, html: `<section class="vibe-cloudflare"><h2>Observability · ${summary}</h2><p class="vm-foot muted small">${esc(text)}</p></section>` };
+  }
+  const summary = `${meter.pct}% · ${meter.detail}`;
+  return { summary, html: `<section class="vibe-cloudflare" aria-label="Cloudflare daily ingestion">
+    <header><h2>Observability</h2><span class="vm-spec">${esc(meter.amounts)}</span>
+    <span class="effort effort-${GITHUB_EFFORT[meter.level]}">${esc(meter.detail)}</span></header>
+    <div class="vm-meter gh-meter"><span class="vm-label">Used</span>
+    ${githubBar(meter, "Daily ingestion used")}<span class="vm-num">${meter.pct}%</span></div>
+    <p class="vm-foot muted small">Daily ingestion · resets at 00:00 UTC · checked ${esc(new Date(meter.at).toLocaleString())}. Not a billing total.</p>
+  </section>` };
+}
+
 function githubStrip() {
   const accounts = githubAccounts(state.notes);
   return accounts.map((entry) => githubSection(entry, accounts)).join("") + githubPushSection();
@@ -2455,6 +2473,7 @@ export function vibeView() {
       label: shownDevice() !== null && shownDevice() !== (state.vibeHere || "") ? "Computer" : "",
     },
     github: { html: githubStrip(), summary: [minutesSummary, pusher ? `pushes as ${pusher}` : ""].filter(Boolean).join(" · ") },
+    cloudflare: cloudflareBlock(),
     cloud: { html: cloudStrip(), summary: cloudSummary(cloudReading()) },
     priority: { html: priorityStrip(), summary: prioritySummary() },
     hand: { html: handStrip(), summary: handSummary(handChoice()) },

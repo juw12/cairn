@@ -8,7 +8,7 @@ import { escapeHtml as esc } from "./md.js";
 import { $, $$, STATUS_LABEL, TYPE_META, byRecent, icon, plural, relativeTime, snippetOf, today } from "./ui.js";
 import { state } from "./state.js";
 import { compact, minutesText, recap } from "./recap.js";
-import { agentGroup, deviceList, githubAccounts, machineFromNote } from "./progress.js";
+import { agentGroup, cloudflareUsage, deviceList, githubAccounts, machineFromNote } from "./progress.js";
 import { addDays, journalDays, prettyDay, sessionDays, daySummaries } from "./daylog.js";
 import { hydrateAssets } from "./vault.js";
 import { dashboardHtml, noteRecap } from "./vibelayout.js";
@@ -159,6 +159,7 @@ export function homeData() {
     proposed: notes.filter((note) => note.type === "decision" && note.status === "proposed").sort(byRecent),
     ideasInPlay: notes.filter((note) => note.type === "idea" && ["raw", "exploring", "ready"].includes(note.status)),
     fresh: notes.filter((note) => note.type === "idea" && note.status === "raw").sort(byRecent),
+    cloudflare: cloudflareUsage(notes),
     github: githubAccounts(notes).map((entry) => entry.months[0]).filter((reading) => reading && reading.month === month && !reading.final && reading.pct >= GITHUB_WARN_PCT),
     perDay,
     journal,
@@ -212,6 +213,15 @@ function needsBlock(d) {
   for (const entry of d.errors) {
     rows.push(homeRow({ path: entry.note.path, tone: "bad", badge: "Stopped", title: entry.note.title, meta: `${entry.label}${entry.idle ? ` · ${ago(entry.idle)}` : ""}` }));
   }
+  const cf = d.cloudflare;
+  const warn = cf && !cf.stale && cf.level !== "ok";
+  if (warn) {
+    rows.push(homeRow({
+      go: "vibe", tone: cf.level === "warn" ? "warn" : "bad", badge: "Cloudflare",
+      title: `Observability: ${cf.amounts} used (${cf.pct}%)`,
+      meta: `${cf.detail} · daily reset at 00:00 UTC`,
+    }));
+  }
   for (const reading of d.github) {
     const over = reading.pct >= 100;
     rows.push(homeRow({
@@ -229,12 +239,13 @@ function needsBlock(d) {
   if (few) for (const note of d.proposed) rows.push(homeRow({ path: note.path, tone: "decision", badge: "Decide", title: note.title, meta: relativeTime(note.mtime) }));
   else rows.push(homeRow({ go: "decisions", tone: "decision", badge: "Decide", title: `${d.proposed.length} decisions wait for a yes or no`, meta: `newest: ${d.proposed[0].title}` }));
   if (!rows.length) return null;
-  const count = d.errors.length + d.github.length + d.needs.length + d.proposed.length;
+  const count = d.errors.length + (warn ? 1 : 0) + d.github.length + d.needs.length + d.proposed.length;
   const rest = d.needs.length - NEEDS_SHOWN;
   const parts = [
     d.errors.length ? `${d.errors.length} stopped` : "",
     d.needs.length ? plural(d.needs.length, "task") : "",
     d.proposed.length ? plural(d.proposed.length, "decision") : "",
+    warn ? "Cloudflare usage" : "",
     d.github.length ? "GitHub minutes low" : "",
   ].filter(Boolean);
   return {
