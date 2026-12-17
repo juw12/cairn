@@ -1331,7 +1331,7 @@ function cloudflareBlock() {
   if (!meter || meter.stale) {
     const summary = meter ? "Waiting for a fresh reading" : "Not connected";
     const text = meter ? `Last reading: ${new Date(meter.at).toLocaleString()}`
-      : "Set CAIRN_CF_ACCOUNT_ID and CAIRN_CF_READ_TOKEN (Observability Read) locally on the watcher computer, then restart the watcher. Keep credentials out of notes.";
+      : "Windows: run python -m cairn.cloudflare_usage with your vault folder. Or set CAIRN_CF_ACCOUNT_ID and CAIRN_CF_READ_TOKEN (Observability Read) on the watcher computer. Keep credentials out of notes.";
     return { summary, html: `<section class="vibe-github"><h2>Observability · ${summary}</h2><p class="vm-foot muted small">${esc(text)}</p></section>` };
   }
   const summary = `${meter.pct}% · ${meter.detail}`;

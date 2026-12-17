@@ -45,3 +45,18 @@ class CloudflareUsageTests(unittest.TestCase):
             reading = cf.reading("account", "test-only", self.now)
         self.assertEqual(reading["cf_used"], 5)
         self.assertEqual(reading["cf_status"], "limited")
+
+    def test_windows_setup_checks_before_saving(self):
+        from unittest.mock import Mock
+        credentials = Mock()
+        with patch.dict("sys.modules", win32cred=credentials):
+            with patch.object(cf, "get", side_effect=[self.limit, OSError()]):
+                with self.assertRaises(OSError):
+                    cf.connect_windows(self.brain, "a" * 32, "test-only")
+            credentials.CredWrite.assert_not_called()
+            self.assertFalse((self.brain.dir / cf.PATH).exists())
+            with patch.object(cf, "get", side_effect=[self.limit, self.usage]):
+                cf.connect_windows(self.brain, "a" * 32, "test-only")
+            credentials.CredWrite.assert_called_once()
+            self.assertNotIn("test-only", self.brain.read(cf.PATH)["text"])
+            self.assertNotEqual(cf.credential_name(self.brain), cf.credential_name(Brain(self.brain.dir / "other")))
