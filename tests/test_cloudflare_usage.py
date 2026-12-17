@@ -58,5 +58,6 @@ class CloudflareUsageTests(unittest.TestCase):
             with patch.object(cf, "get", side_effect=[self.limit, self.usage]):
                 cf.connect_windows(self.brain, "a" * 32, "test-only")
             credentials.CredWrite.assert_called_once()
+            self.assertIsInstance(credentials.CredWrite.call_args.args[0]["CredentialBlob"], str)
             self.assertNotIn("test-only", self.brain.read(cf.PATH)["text"])
             self.assertNotEqual(cf.credential_name(self.brain), cf.credential_name(Brain(self.brain.dir / "other")))

@@ -132,7 +132,7 @@ def connect_windows(brain, account, token):
         "Type": win32cred.CRED_TYPE_GENERIC,
         "TargetName": credential_name(brain),
         "UserName": account,
-        "CredentialBlob": token.encode("utf-16-le"),
+        "CredentialBlob": token,  # CredWrite encodes the string; CredRead returns UTF-16 bytes.
         "Persist": win32cred.CRED_PERSIST_LOCAL_MACHINE,
     }, 0)
     return result
