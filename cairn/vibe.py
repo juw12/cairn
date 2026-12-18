@@ -252,16 +252,16 @@ def check(brain: Brain, command: list[str], echo=print, session_slug: str = "") 
     shown = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
     started = time.monotonic()
     last = ""
-    process = subprocess.Popen(
+    with subprocess.Popen(
         shown, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    assert process.stdout is not None
-    for line in process.stdout:
-        echo(line.rstrip("\n"))
-        if line.strip():
-            last = line.strip()
-    code = process.wait()
+    ) as process:
+        assert process.stdout is not None
+        for line in process.stdout:
+            echo(line.rstrip("\n"))
+            if line.strip():
+                last = line.strip()
+        code = process.wait()
     seconds = int(time.monotonic() - started + 0.5)
     summary = f"{shown} ({seconds}s)"
     if last:

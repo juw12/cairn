@@ -42,10 +42,18 @@ CHROMIUM_BLOCKED_PORTS = {
 }
 
 
+class _StaticServer(ThreadingHTTPServer):
+    """Test fixtures end their server with shutdown; release the listening socket too."""
+
+    def shutdown(self):
+        super().shutdown()
+        self.server_close()
+
+
 def start_static_server() -> tuple[ThreadingHTTPServer, str]:
     handler = functools.partial(QuietHandler, directory=str(DOCS))
     while True:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server = _StaticServer(("127.0.0.1", 0), handler)
         if server.server_address[1] not in CHROMIUM_BLOCKED_PORTS:
             break
         server.server_close()
