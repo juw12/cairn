@@ -30,7 +30,7 @@ jobs:
       - name: Install browser for parity + e2e tests
         timeout-minutes: 6
         run: |
-          pip install playwright
+          pip install "playwright>=1.56"
           playwright install chromium
           # The runner image already ships Chromium's system libraries; only fall
           # back to apt (slow mirrors) if the browser genuinely cannot start.

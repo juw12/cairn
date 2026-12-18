@@ -1035,7 +1035,7 @@ Cairn doesn't replace them. It's the thin layer that keeps a project's ideas, de
 
 ```bash
 python -m unittest discover -s tests          # core, API, CLI, parity, e2e, Obsidian sync, map, sign-in, Workers, Telegram
-pip install playwright && playwright install chromium   # for the parity and e2e tests
+pip install "playwright>=1.56" && playwright install chromium   # 1.55 can stall on AudioWorklet loading
 python scripts/make_media.py                  # regenerate the banner and screenshot
 python scripts/make_changelog.py              # rewrite CHANGELOG.md from docs/versions.json
 python scripts/live_github_check.py           # sign-in + edits against the real GitHub API on a throwaway repo
