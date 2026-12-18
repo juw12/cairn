@@ -227,9 +227,16 @@ export async function audioTap(context, source, onChunk) {
     try {
       if (!tapModules.has(context)) {
         const url = URL.createObjectURL(new Blob([TAP_SOURCE], { type: "text/javascript" }));
+        // Some browsers leave addModule pending instead of rejecting it.
+        // Do not leave the recorder waiting forever with the microphone open.
+        let timer;
         try {
-          await context.audioWorklet.addModule(url);
+          const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Audio worklet startup timed out")), 4000);
+          });
+          await Promise.race([context.audioWorklet.addModule(url), timeout]);
         } finally {
+          clearTimeout(timer);
           URL.revokeObjectURL(url);
         }
         tapModules.add(context);

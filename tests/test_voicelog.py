@@ -897,6 +897,28 @@ class VoiceLogTests(unittest.TestCase):
                 self.assertGreater(result["checked"], 40)
                 self.assertEqual(result["failures"], [])
 
+    def test_stalled_worklet_uses_the_fallback_and_can_be_stopped(self):
+        page = self.open()
+        result = page.evaluate(
+            """async () => {
+              const { audioTap } = await import('./localvoice.js');
+              const node = { connect() {} };
+              const ctx = {
+                audioWorklet: { addModule: () => new Promise(() => {}) },
+                createScriptProcessor: () => node,
+              };
+              const chunks = [];
+              const tap = await Promise.race([
+                audioTap(ctx, { connect() {} }, chunk => chunks.push(chunk)),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('Recorder hung')), 8000)),
+              ]);
+              node.onaudioprocess({ inputBuffer: 'sample' });
+              tap.stop();
+              return [tap.kind, chunks, node.onaudioprocess === null];
+            }"""
+        )
+        self.assertEqual(result, ["script", ["sample"], True])
+
     def test_offline_voice_captures_audio_in_a_worklet(self):
         page = self.open()
         # An OfflineAudioContext renders without a sound device, so the worklet path is checked exactly.
@@ -906,9 +928,22 @@ class VoiceLogTests(unittest.TestCase):
               const ctx = new OfflineAudioContext(1, 4096 * 3 + 100, 16000);
               const osc = ctx.createOscillator();
               const chunks = [];
-              const tap = await lv.audioTap(ctx, osc, (chunk) => chunks.push(chunk));
+              // page.evaluate has no Playwright timeout. A stalled browser audio
+              // thread must fail this test rather than blocking the entire suite.
+              async function timed(operation, stage) {
+                let timer;
+                try {
+                  const timeout = new Promise((_, reject) => {
+                    timer = setTimeout(() => reject(new Error(`Offline audio stalled: ${stage}`)), 10000);
+                  });
+                  return await Promise.race([operation, timeout]);
+                } finally {
+                  clearTimeout(timer);
+                }
+              }
+              const tap = await timed(lv.audioTap(ctx, osc, (chunk) => chunks.push(chunk)), "loading worklet");
               osc.start();
-              await ctx.startRendering();
+              await timed(ctx.startRendering(), "rendering");
               await new Promise((resolve) => setTimeout(resolve, 200));
               return {
                 kind: tap.kind,
