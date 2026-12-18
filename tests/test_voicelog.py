@@ -897,6 +897,25 @@ class VoiceLogTests(unittest.TestCase):
                 self.assertGreater(result["checked"], 40)
                 self.assertEqual(result["failures"], [])
 
+    def test_a_late_end_from_the_old_microphone_cannot_stop_a_new_recording(self):
+        page = self.open()
+        page.click("#log-fab")
+        page.wait_for_selector(".log-mic")
+        pressed = page.evaluate(
+            """async () => {
+              const voice = await import('./voicelog.js');
+              voice.stopListening(true);
+              voice.startListening();
+              const first = window.__recognizer;
+              voice.stopListening(true);
+              voice.startListening();
+              window.__recognizer.onstart();
+              first.onend();
+              return document.querySelector('.log-mic').getAttribute('aria-pressed');
+            }"""
+        )
+        self.assertEqual(pressed, "true")
+
     def test_local_voice_cancellation_and_failed_start_release_resources(self):
         page = self.open()
         result = page.evaluate(

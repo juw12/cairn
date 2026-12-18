@@ -877,14 +877,19 @@ export function startListening() {
   } catch {
     return feedback("Couldn't start the microphone.");
   }
+  // A previous engine can finish asynchronously after a rapid stop/start.
+  // Only the current recording may change the UI or submit a transcript.
+  const current = recognizer;
   recognizer.interimResults = true;
   recognizer.continuous = true;
   recognizer.maxAlternatives = 1;
   recognizer.onstart = () => {
+    if (recognizer !== current) return;
     listening = true;
     updateVoiceUi();
   };
   recognizer.onresult = (event) => {
+    if (recognizer !== current) return;
     let interim = "";
     const finals = [];
     for (let i = event.resultIndex ?? 0; i < event.results.length; i++) {
@@ -898,6 +903,7 @@ export function startListening() {
     for (const text of finals) if (text.trim()) handleUtterance(text.trim());
   };
   recognizer.onerror = (event) => {
+    if (recognizer !== current) return;
     const messages = {
       "not-allowed": "Microphone blocked. Allow it in the browser's site settings, or type instead.",
       "service-not-allowed": "Microphone blocked. Allow it in the browser's site settings, or type instead.",
@@ -917,6 +923,7 @@ export function startListening() {
     if (messages[event.error]) feedback(messages[event.error]);
   };
   recognizer.onend = () => {
+    if (recognizer !== current) return;
     listening = false;
     if (wantListening && prefs().keepListening && $(".log-sheet")) {
       setTimeout(() => wantListening && $(".log-sheet") && startListening(), 250);
