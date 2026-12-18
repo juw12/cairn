@@ -90,14 +90,22 @@ def _snippet(body: str, terms: list[str], width: int = 160) -> str:
     return ("..." if start else "") + piece + ("..." if start + width < len(flat) else "")
 
 
-def search_notes(notes: list[dict], query: str, note_type: str = "", limit: int = 10) -> list[tuple[float, dict, str]]:
+def _matches(note: dict, note_type: str, status: str, tag: str) -> bool:
+    return (not note_type or note["type"] == note_type) and (not status or note["status"] == status) and (
+        not tag or any(t.lower() == tag for t in note["tags"])
+    )
+
+
+def search_notes(notes: list[dict], query: str, note_type: str = "", limit: int = 10, *,
+                 status: str = "", tag: str = "") -> list[tuple[float, dict, str]]:
     """Rank notes for a query: every word must appear somewhere; titles and tags weigh most."""
     terms = [t.lower().lstrip("#") for t in _WORD_RE.findall(query or "") if t.strip("#")]
     if not terms:
         return []
+    tag = (tag or "").lstrip("#").lower()
     results = []
     for note in notes:
-        if note_type and note["type"] != note_type:
+        if not _matches(note, note_type, status, tag):
             continue
         title = note["title"].lower()
         tags = " ".join(note["tags"]).lower()
@@ -122,7 +130,8 @@ def search_notes(notes: list[dict], query: str, note_type: str = "", limit: int 
 
 
 def _tool_search(brain: Brain, args: dict) -> str:
-    hits = search_notes(brain.notes(), args.get("query", ""), args.get("type", ""), args.get("limit", 10))
+    hits = search_notes(brain.notes(), args.get("query", ""), args.get("type", ""), args.get("limit", 10),
+                        status=args.get("status", ""), tag=args.get("tag", ""))
     if not hits:
         return f"Nothing in the brain matches {args.get('query', '')!r}."
     lines = [f"{len(hits)} match(es) for {args.get('query', '')!r}:"]
@@ -148,12 +157,7 @@ def _tool_list_notes(brain: Brain, args: dict) -> str:
     note_type = args.get("type") or ""
     status = args.get("status") or ""
     tag = (args.get("tag") or "").lstrip("#").lower()
-    picked = [
-        n for n in notes
-        if (not note_type or n["type"] == note_type)
-        and (not status or n["status"] == status)
-        and (not tag or tag in [t.lower() for t in n["tags"]])
-    ]
+    picked = [n for n in notes if _matches(n, note_type, status, tag)]
     order = {t: i for i, t in enumerate(core.TYPES)}
     picked.sort(key=lambda n: (order.get(n["type"], 99), n["status"], -(n.get("mtime") or 0)))
     limit = max(1, min(int(args.get("limit") or 50), 500))
@@ -411,6 +415,8 @@ TOOLS: list[dict] = [
             "properties": {
                 "query": {"type": "string", "description": "Words to find, #tags allowed"},
                 "type": {"type": "string", "enum": _TYPE_ENUM, "description": "Only this kind of note"},
+                "status": {"type": "string", "description": "Exact status, e.g. todo, doing, done, accepted"},
+                "tag": {"type": "string", "description": "Exact tag, with or without #, case-insensitive"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
             },
             "required": ["query"],

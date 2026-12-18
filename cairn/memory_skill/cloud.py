@@ -326,7 +326,8 @@ class Cloud:
         tags = " ".join("#" + tag.strip() for tag in fields.get("tags", "").strip("[]").split(",") if tag.strip())
         return f"- {relative} ({kind}{status}) {fields.get('title') or Path(relative).stem}{' ' + tags if tags else ''}"
 
-    def search(self, query: str, note_type: str = "", limit: int = 10) -> str:
+    def search(self, query: str, note_type: str = "", limit: int = 10, *, status: str = "", tag: str = "") -> str:
+        tag = tag.lstrip("#").lower()
         words = [word.lower() for word in query.split() if word.strip()]
         if not words:
             raise CloudError("Give words to search for.")
@@ -337,6 +338,10 @@ class Cloud:
             text = self._text(relative)
             fields = front_matter(text)
             if note_type and (fields.get("type") or "") != note_type and not relative.startswith(FOLDER_OF_TYPE.get(note_type, "\0") + "/"):
+                continue
+            if status and fields.get("status") != status:
+                continue
+            if tag and not any(t.strip().strip("\"'").lower() == tag for t in fields.get("tags", "").strip("[]").split(",")):
                 continue
             head = (relative + " " + fields.get("title", "") + " " + fields.get("tags", "")).lower()
             lower = text.lower()

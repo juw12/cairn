@@ -211,6 +211,21 @@ class McpServerTests(unittest.TestCase):
         reader.close()
         self.assertEqual((self.project / "brain" / "CAIRN-PRIORITY.md").read_text(encoding="utf-8"), before, "the tool only reads")
 
+    def test_search_filters_before_ranking_and_limit(self):
+        (self.project / "brain/tasks/ship-done.md").write_text(
+            "---\ntitle: Ship completed\ntype: task\nstatus: done\ntags: [ship, release]\n---\nShip ship ship.\n",
+            encoding="utf-8",
+        )
+        found, error = self.client.call("search", query="ship", type="task", status="todo", tag="#RELEASE", limit=1)
+        self.assertFalse(error)
+        self.assertIn("ship-v1.md", found)
+        self.assertNotIn("ship-done.md", found)
+        for filters in ({"status": "doing"}, {"tag": "shipper"}, {"tag": "rel"}):
+            text, _ = self.client.call("search", query="ship", **filters)
+            self.assertIn("Nothing", text)
+        all_tasks, _ = self.client.call("search", query="ship", type="task")
+        self.assertIn("2 match(es)", all_tasks)
+
     def test_capture_search_and_read_a_decision(self):
         text, error = self.client.call(
             "capture",

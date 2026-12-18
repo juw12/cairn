@@ -179,6 +179,17 @@ class ConnectTests(ConnectCase):
 class SkillScriptsTests(ConnectCase):
     """The two scripts, run the way an assistant runs them: as files in the app's skills folder."""
 
+    def test_local_search_status_and_tag(self):
+        self.connect("vector")
+        self.brain.create("task", "Check release", ["Ready"])
+        self.brain.create("task", "Check backlog", ["unready"])
+        found = self.run_script("recall.py", "search", "check", "--type", "task", "--status", "todo", "--tag", "#ready")
+        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertIn("check-release.md", found.stdout)
+        self.assertNotIn("check-backlog.md", found.stdout)
+        none = self.run_script("recall.py", "search", "check", "--status", "done")
+        self.assertIn("Nothing", none.stdout)
+
     def test_remember_then_recall(self):
         self.connect("vector")
         saved = self.run_script("remember.py", "note", "Coffee order", "--body", "Flat white, no sugar.", "--tags", "preferences")
@@ -497,6 +508,16 @@ class CloudMemoryTests(ConnectCase):
         self.assertIn("No notes match", self.run_script("recall.py", "search", "nothing-like-this").stdout)
         # all of that asked GitHub for the list of notes once
         self.assertEqual(self.github.count("/git/trees/"), 1)
+
+    def test_cloud_search_status_and_tag(self):
+        self.connect_cloud()
+        found = self.run_script("recall.py", "search", "decision", "--type", "decision",
+                                "--status", "accepted", "--tag", "#STORAGE")
+        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertIn("use-sqlite.md", found.stdout)
+        self.assertNotIn("older-one", found.stdout)
+        none = self.run_script("recall.py", "search", "SQLite", "--status", "proposed")
+        self.assertIn("No notes match", none.stdout)
 
     def test_a_big_brain_comes_in_one_download_and_then_only_what_changed(self):
         for number in range(cloud.ONE_BY_ONE + 5):

@@ -4,7 +4,7 @@ other computers' notes where the brain syncs by itself; `--offline` skips that.)
 
     recall.py rules [--task "the request"]       standing decisions (read these first); with --task the chat
                                                  says what it is doing, for its session on Cairn's Vibe page
-    recall.py search "words" [--type T] [--limit 10]
+    recall.py search "words" [--type T] [--status STATUS] [--tag TAG] [--limit 10]
     recall.py read "path, slug or title"
     recall.py recent [--days 7]
     recall.py brief                              one page: open tasks, decisions, ideas, latest log
@@ -86,8 +86,9 @@ def from_this_computer(options) -> str:
         print(on_cairn(entry), file=sys.stderr, end="")
     if options.command == "search":
         arguments = {"query": options.query, "limit": options.limit}
-        if options.type:
-            arguments["type"] = options.type
+        for key in ("type", "status", "tag"):
+            if value := getattr(options, key):
+                arguments[key] = value
         return common.call(brain, "search", arguments)
     if options.command == "read":
         return common.call(brain, "read_note", {"path": options.note})
@@ -115,7 +116,7 @@ def from_github(options) -> str:
         if options.command == "rules":
             return brain.rules(common.CONFIG.get("write_folder") or "")
         if options.command == "search":
-            return brain.search(options.query, options.type, options.limit)
+            return brain.search(options.query, options.type, options.limit, status=options.status, tag=options.tag)
         if options.command == "read":
             return brain.read(options.note)
         if options.command == "recent":
@@ -139,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
     search = commands.add_parser("search")
     search.add_argument("query")
     search.add_argument("--type", default="")
+    search.add_argument("--status", default="", help="Exact status, e.g. todo, doing, done, accepted")
+    search.add_argument("--tag", default="", help="Exact tag, with or without #")
     search.add_argument("--limit", type=int, default=10)
     read = commands.add_parser("read")
     read.add_argument("note")

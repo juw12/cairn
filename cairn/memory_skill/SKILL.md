@@ -23,7 +23,7 @@ Run the two scripts with this Python, the one Cairn runs on:
 2. Search the brain for the subject of the request before answering, and before asking the user something
    they may already have answered:
 
-       recall.py search "two or three words" [--type decision|task|idea|note|journal|session] [--limit 10]
+       recall.py search "two or three words" [--type decision|task|idea|note|journal|session] [--status STATUS] [--tag TAG] [--limit 10]
        recall.py recent [--days 3]
        recall.py brief
        recall.py doctor
