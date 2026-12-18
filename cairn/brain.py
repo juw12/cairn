@@ -267,21 +267,33 @@ class Brain:
         # local API call this per request), so unchanged files come from a cache keyed on mtime + size.
         previous = getattr(self, "_text_cache", {})
         cache = {}
-        for current, dirs, names in os.walk(self.dir):
-            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS)
-            for name in sorted(names):
-                if not name.endswith(TEXT_SUFFIXES):
-                    continue
-                path = Path(current) / name
+        # On Windows scandir already has each file's size and timestamp. Retain
+        # its entries instead of doing a second filesystem lookup per note.
+        pending = [(self.dir, "")]
+        while pending:
+            folder, prefix = pending.pop()
+            try:
+                with os.scandir(folder) as scan:
+                    entries = list(scan)
+            except OSError:
+                continue
+            for entry in entries:
+                name = entry.name
                 try:
-                    stat = path.stat()
+                    if entry.is_dir(follow_symlinks=False):
+                        if not name.startswith(".") and name not in SKIP_DIRS:
+                            pending.append((entry.path, prefix + name + "/"))
+                        continue
+                    if not name.endswith(TEXT_SUFFIXES) or not entry.is_file():
+                        continue
+                    stat = entry.stat()
                     stamp = (stat.st_mtime_ns, stat.st_size)
-                    hit = previous.get(str(path))
-                    text = hit[1] if hit and hit[0] == stamp else _read_text(path)
+                    hit = previous.get(entry.path)
+                    text = hit[1] if hit and hit[0] == stamp else _read_text(Path(entry.path))
                 except (OSError, UnicodeDecodeError):
                     continue
-                cache[str(path)] = (stamp, text)
-                out.append({"path": self.relative(path), "text": text, "mtime": stamp[0] // 1_000_000})
+                cache[entry.path] = (stamp, text)
+                out.append({"path": prefix + name, "text": text, "mtime": stamp[0] // 1_000_000})
         self._text_cache = cache
         return sorted(out, key=lambda item: item["path"])
 

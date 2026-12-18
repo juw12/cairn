@@ -121,9 +121,12 @@ def search_notes(notes: list[dict], query: str, note_type: str = "", limit: int 
         else:
             if note["type"] == "decision":
                 score += 0.5  # the "why" is usually what an assistant is looking for
-            results.append((score, note, _snippet(note["body"], terms)))
+            results.append((score, note))
     results.sort(key=lambda item: (-item[0], -(item[1].get("mtime") or 0)))
-    return results[: max(1, min(int(limit or 10), 50))]
+    # A broad search can match thousands of notes. Only build excerpts for
+    # the results the client will actually receive.
+    selected = results[: max(1, min(int(limit or 10), 50))]
+    return [(score, note, _snippet(note["body"], terms)) for score, note in selected]
 
 
 # ---------------------------------------------------------------- tools

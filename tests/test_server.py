@@ -280,6 +280,30 @@ class ConcurrentSaveTests(unittest.TestCase):
 class BrainCacheTests(unittest.TestCase):
     """files() caches text by mtime + size; edits made outside Cairn must still show up."""
 
+    def test_scan_keeps_nested_paths_and_canvas_but_skips_hidden_and_generated_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            brain = Brain(tmp)
+            for path in ("notes/深/ideas.md", "notes/map.canvas", ".hidden/a.md", "node_modules/test.md", "z.md"):
+                brain.write(path, "test")
+            for _ in range(2):
+                self.assertEqual([item["path"] for item in brain.files()], ["notes/map.canvas", "notes/深/ideas.md", "z.md"])
+
+    def test_warm_search_observes_a_rename_and_status_change(self):
+        from cairn.mcp import search_notes
+
+        with tempfile.TemporaryDirectory() as root:
+            brain = Brain(root)
+            item = brain.create("task", "Review results")
+            hits = search_notes(brain.notes(), "review", status="todo")
+            self.assertEqual([note["path"] for _, note, _ in hits], [item["path"]])
+            renamed = brain.resolve(item["path"]).rename(brain.resolve("tasks/renamed.md"))
+            renamed.write_text(item["text"].replace("status: todo", "status: doing"), encoding="utf-8")
+            self.assertFalse(search_notes(brain.notes(), "review", status="todo"))
+            hits = search_notes(brain.notes(), "review", status="doing")
+            self.assertEqual([note["path"] for _, note, _ in hits], ["tasks/renamed.md"])
+            renamed.unlink()
+            self.assertFalse(search_notes(brain.notes(), "review"))
+
     def test_external_edits_deletes_and_new_files_are_seen(self):
         import os
         import tempfile
