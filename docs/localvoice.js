@@ -282,9 +282,17 @@ export class LocalRecognition {
   }
 
   async begin() {
+    let stream, context, recognizer, tap;
+    const release = () => {
+      tap?.stop();
+      stream?.getTracks().forEach((track) => track.stop());
+      context?.close().catch(() => {});
+      recognizer?.remove();
+    };
     try {
       const model = await loadModel();
-      const stream = await navigator.mediaDevices.getUserMedia({
+      if (!this.running) return this.finish();
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
         video: false,
       });
@@ -292,10 +300,10 @@ export class LocalRecognition {
         stream.getTracks().forEach((track) => track.stop());
         return this.finish();
       }
-      const context = new AudioContext();
+      context = new AudioContext();
       // The microphone prompt can outlast the click's user activation; a suspended context hears nothing.
       if (context.state === "suspended") context.resume().catch(() => {});
-      const recognizer = new model.KaldiRecognizer(context.sampleRate);
+      recognizer = new model.KaldiRecognizer(context.sampleRate);
       recognizer.on("partialresult", (message) => {
         const text = message?.result?.partial;
         if (text && this.interimResults && this.running) this.emit(text, false);
@@ -319,17 +327,18 @@ export class LocalRecognition {
           /* engine busy or stopped */
         }
       };
-      const tap = await audioTap(context, source, feed);
+      tap = await audioTap(context, source, feed);
       if (!this.running) {
-        tap.stop();
-        stream.getTracks().forEach((track) => track.stop());
-        context.close().catch(() => {});
+        release();
         return this.finish();
       }
       this.audioPath = tap.kind;
       this.parts = { stream, context, recognizer, source, tap };
       this.onstart?.();
     } catch (error) {
+      this.parts = null;
+      release();
+      if (!this.running) return this.finish();
       this.running = false;
       const name = error?.name || "";
       const code = name === "NotAllowedError" ? "not-allowed" : name === "NotFoundError" ? "audio-capture" : "local-model";

@@ -897,6 +897,45 @@ class VoiceLogTests(unittest.TestCase):
                 self.assertGreater(result["checked"], 40)
                 self.assertEqual(result["failures"], [])
 
+    def test_local_voice_cancellation_and_failed_start_release_resources(self):
+        page = self.open()
+        result = page.evaluate(
+            """async () => {
+              const { LocalRecognition } = await import('./localvoice.js');
+              localStorage.setItem('cairn.voicelog.offline', JSON.stringify({ lang: 'en' }));
+              const cache = await caches.open('cairn-voice-v1');
+              await cache.put('/__cairn-voice/model.tar.gz', new Response('test'));
+              const events = [];
+              window.Vosk = { createModel: async () => ({
+                KaldiRecognizer: class {
+                  on() {}
+                  remove() { events.push('release recognizer'); }
+                },
+              }) };
+              const stream = { getTracks: () => [{ stop: () => events.push('release mic') }] };
+              navigator.mediaDevices.getUserMedia = async () => {
+                events.push('request');
+                return stream;
+              };
+              window.AudioContext = class {
+                createMediaStreamSource() { throw new Error('device removed'); }
+                async close() { events.push('close context'); }
+              };
+              async function attempt(cancel) {
+                const rec = new LocalRecognition();
+                const ended = new Promise(resolve => { rec.onend = resolve; });
+                rec.onerror = () => events.push('error');
+                rec.start();
+                if (cancel) rec.stop();
+                await Promise.race([ended, new Promise((_, reject) => setTimeout(() => reject('hung'), 3000))]);
+                return events.splice(0).sort();
+              }
+              return [await attempt(true), await attempt(false)];
+            }"""
+        )
+        self.assertEqual(result[0], [])
+        self.assertEqual(result[1], ["close context", "error", "release mic", "release recognizer", "request"])
+
     def test_stalled_worklet_uses_the_fallback_and_can_be_stopped(self):
         page = self.open()
         result = page.evaluate(
