@@ -557,6 +557,10 @@ function wireGlobal() {
   });
 
   // Middle-click on any note link or card opens it in a new tab, like a browser.
+  document.addEventListener("mousedown", (event) => {
+    // Prevent Windows autoscroll from consuming the middle click before auxclick.
+    if (event.button === 1 && event.target.closest("[data-open]")) event.preventDefault();
+  });
   document.addEventListener("auxclick", (event) => {
     if (event.button !== 1) return;
     const open = event.target.closest("[data-open]");
