@@ -222,6 +222,61 @@ class VaultFolderTests(unittest.TestCase):
         self.assertEqual((self.tmp / "Projects" / "Alpha.md").read_bytes(), updated.encode("utf-8"))
 
 
+class ConcurrentSaveTests(unittest.TestCase):
+    def test_simultaneous_log_entries_stay_on_the_same_page(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as root:
+            barrier = threading.Barrier(6, timeout=10)
+            day = "2026-12-18"
+
+            def append(index):
+                client = Brain(root)
+                barrier.wait()
+                return client.log(f"entry [{index}]", day, "09:30")["path"]
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                paths = list(pool.map(append, range(24)))
+            path = f"journal/{day}.md"
+            self.assertEqual(set(paths), {path})
+            saved = Brain(root).read(path)["text"]
+            for index in range(24):
+                self.assertEqual(saved.count(f"entry [{index}]"), 1)
+
+    def test_same_version_writes_cannot_both_succeed(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from cairn.brain import ConflictError
+
+        with tempfile.TemporaryDirectory() as root:
+            barrier = threading.Barrier(6, timeout=10)
+            path = "notes/version.md"
+            brain = Brain(root)
+            version = brain.write(path, "old")
+
+            def save(index):
+                barrier.wait()
+                try:
+                    Brain(root).write(path, str(index), version)
+                except ConflictError:
+                    return None
+                return str(index)
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                saved = list(pool.map(save, range(6)))
+            self.assertEqual([value for value in saved if value is not None], [brain.read(path)["text"]])
+
+    def test_failed_save_leaves_the_original_and_no_temporary_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = "notes/version.md"
+            brain = Brain(root)
+            version = brain.write(path, "original")
+            with mock.patch("cairn.brain.os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    brain.write(path, "edited", version)
+            self.assertEqual(brain.read(path)["text"], "original")
+            self.assertEqual(list(brain.dir.rglob("*.cairn-tmp")), [])
+
+
 class BrainCacheTests(unittest.TestCase):
     """files() caches text by mtime + size; edits made outside Cairn must still show up."""
 

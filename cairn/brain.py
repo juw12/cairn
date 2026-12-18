@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -112,13 +113,67 @@ def is_vault(root: Path) -> bool:
     return (root / ".obsidian").is_dir()
 
 
+_windows_io = threading.Lock()
+
+
+def _retry_busy(operation, *args):
+    """Windows readers can block a replace. Avoid competing with our own readers
+    and allow short-lived readers in other processes time to close the file.
+    """
+    if os.name != "nt":
+        return operation(*args)
+    with _windows_io:
+        for delay in (0.002, 0.005, 0.01, 0.02, 0.04, 0.08):
+            try:
+                return operation(*args)
+            except PermissionError:
+                time.sleep(delay)
+        return operation(*args)
+
+
+def _snapshot(path: Path) -> tuple[bytes, int]:
+    # Text and revision must refer to the same file even during a replace.
+    with path.open("rb") as stream:
+        return stream.read(), os.fstat(stream.fileno()).st_mtime_ns // 1_000_000
+
+
 def _read_text(path: Path) -> str:
     # Keep line endings exactly as they are on disk (CRLF notes from Windows editors stay CRLF).
-    return path.read_bytes().decode("utf-8")
+    return _retry_busy(path.read_bytes).decode("utf-8")
 
 
 def _mtime_ms(path: Path) -> int:
     return path.stat().st_mtime_ns // 1_000_000
+
+
+@contextlib.contextmanager
+def _save_lock():
+    """Serialize local Cairn writers, including separate CLI and server processes.
+
+    Only held for a single note, never a vault scan or sync. Closing the handle
+    (also on process exit) releases the OS lock. Keep it outside the vault.
+    """
+    state = Path(os.environ.get("CAIRN_HOME") or Path.home() / ".cairn")
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / "save.lock").open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except PermissionError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
 
 
 class Brain:
@@ -240,10 +295,15 @@ class Brain:
 
     def read(self, relative: str) -> dict:
         path = self.resolve(relative)
-        return {"path": relative, "text": _read_text(path), "mtime": _mtime_ms(path)}
+        data, mtime = _retry_busy(_snapshot, path)
+        return {"path": relative, "text": data.decode("utf-8"), "mtime": mtime}
 
     def write(self, relative: str, text: str, expected_mtime: int | None = None) -> int:
         """Write a note. `expected_mtime=None` means "create": it fails if the file exists."""
+        with _save_lock():
+            return self._write_locked(relative, text, expected_mtime)
+
+    def _write_locked(self, relative: str, text: str, expected_mtime: int | None) -> int:
         path = self.resolve(relative)
         if path.exists():
             current = _mtime_ms(path)
@@ -253,15 +313,22 @@ class Brain:
             raise ConflictError(None, 0)
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_name(path.name + ".cairn-tmp")
-        # Written byte-for-byte: the client already chose the note's line endings.
-        temp.write_bytes(text.encode("utf-8"))
-        os.replace(temp, path)
+        try:
+            # Write bytes so the client keeps its chosen line endings.
+            temp.write_bytes(text.encode("utf-8"))
+            # Two saves can occur in one millisecond. Do not let the old version
+            # remain valid for a stale client after the first save.
+            if expected_mtime is not None and _mtime_ms(temp) <= current:
+                stamp = (current + 1) * 1_000_000
+                os.utime(temp, ns=(stamp, stamp))
+            _retry_busy(os.replace, temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
         return _mtime_ms(path)
 
     def delete(self, relative: str) -> None:
-        path = self.resolve(relative)
-        if path.exists():
-            path.unlink()
+        with _save_lock():
+            self.resolve(relative).unlink(missing_ok=True)
 
     def create(self, note_type: str, title: str, tags: list[str] | None = None,
                body: str = "", today: str = "", source: str = "") -> dict:
@@ -284,13 +351,21 @@ class Brain:
     def log(self, text: str, day: str, time: str) -> dict:
         """Append "- HH:MM text" to journal/<day>.md under "## Log", creating the page if needed."""
         relative = f"{core.FOLDERS['journal']}/{day}.md"
-        if self.resolve(relative).exists():
-            current = self.read(relative)
-            body = core.append_log(core.parse_note(current["text"])["body"], time, text)
-            updated = core.update_note_text(current["text"], None, body)
-            mtime = self.write(relative, updated, current["mtime"])
+        with _save_lock():
+            try:
+                current = self.read(relative)
+            except FileNotFoundError:
+                # A day has one canonical path. Never scan and pick a numbered
+                # sibling if a second writer created the page in the meantime.
+                meta = {"title": day, "type": "journal", "tags": [], "created": day}
+                updated = core.serialize_note(meta, core.append_log("", time, text))
+                expected = None
+            else:
+                body = core.append_log(core.parse_note(current["text"])["body"], time, text)
+                updated = core.update_note_text(current["text"], None, body)
+                expected = current["mtime"]
+            mtime = self._write_locked(relative, updated, expected)
             return {"path": relative, "text": updated, "mtime": mtime}
-        return self.create("journal", day, [], core.append_log("", time, text), day)
 
     # ------------------------------------------------------------ code inbox
 
