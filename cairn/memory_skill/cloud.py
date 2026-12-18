@@ -38,6 +38,18 @@ FOLDER_OF_TYPE = {"idea": "ideas", "task": "tasks", "decision": "decisions", "no
                   "journal": "journal", "session": "sessions", "feedback": "feedback"}
 
 
+# Match core.default_status even when the standalone script has no Cairn install.
+DEFAULT_STATUS = {"idea": "raw", "task": "todo", "decision": "proposed", "session": "live", "feedback": "new"}
+
+
+def _search_fields(relative: str, text: str) -> dict:
+    fields = front_matter(text)
+    kind = fields.get("type") or next((k for k, f in FOLDER_OF_TYPE.items() if relative.startswith(f + "/")), "note")
+    fields["type"] = kind
+    fields["status"] = fields.get("status") or DEFAULT_STATUS.get(kind, "")
+    return fields
+
+
 class CloudError(Exception):
     """GitHub could not be asked or said no; the message says what to do."""
 
@@ -320,8 +332,8 @@ class Cloud:
             return ""
 
     def _line(self, relative: str, text: str) -> str:
-        fields = front_matter(text)
-        kind = fields.get("type") or next((k for k, f in FOLDER_OF_TYPE.items() if relative.startswith(f + "/")), "note")
+        fields = _search_fields(relative, text)
+        kind = fields["type"]
         status = f" [{fields['status']}]" if fields.get("status") else ""
         tags = " ".join("#" + tag.strip() for tag in fields.get("tags", "").strip("[]").split(",") if tag.strip())
         return f"- {relative} ({kind}{status}) {fields.get('title') or Path(relative).stem}{' ' + tags if tags else ''}"
@@ -336,8 +348,8 @@ class Cloud:
             if not relative.endswith(".md"):
                 continue
             text = self._text(relative)
-            fields = front_matter(text)
-            if note_type and (fields.get("type") or "") != note_type and not relative.startswith(FOLDER_OF_TYPE.get(note_type, "\0") + "/"):
+            fields = _search_fields(relative, text)
+            if note_type and fields["type"] != note_type:
                 continue
             if status and fields.get("status") != status:
                 continue

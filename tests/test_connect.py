@@ -509,6 +509,15 @@ class CloudMemoryTests(ConnectCase):
         # all of that asked GitHub for the list of notes once
         self.assertEqual(self.github.count("/git/trees/"), 1)
 
+    def test_cloud_search_uses_local_defaults_and_respects_an_explicit_type(self):
+        self.github.files["tasks/plain.md"] = b"# Roadmap draft\n"
+        self.github.files["tasks/other.md"] = b"---\ntype: note\n---\nRoadmap notes\n"
+        self.connect_cloud()
+        found = self.run_script("recall.py", "search", "roadmap", "--type", "task", "--status", "todo")
+        self.assertIn("tasks/plain.md (task [todo])", found.stdout)
+        all_tasks = self.run_script("recall.py", "search", "roadmap", "--type", "task")
+        self.assertNotIn("tasks/other.md", all_tasks.stdout)
+
     def test_cloud_search_status_and_tag(self):
         self.connect_cloud()
         found = self.run_script("recall.py", "search", "decision", "--type", "decision",
