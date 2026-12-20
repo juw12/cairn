@@ -103,25 +103,20 @@ export const PROFILE = {
 
 
 // Advice, never delegation. Public source contains no personal handles or chat identifiers.
+// The bots as they are after the clean-up of 20 Dec 2026: the goals, the income and the net worth answer in the
+// Invest bot's chat now; the family's spending has one bot (Kas Keluarga); the bots that were deleted (Trade
+// Twin, Project Status, GlowBot, Nadaku, Sell, the family Outcome) are no longer named; TradeBot is quiet.
 const BOT_GUIDE = [
-  ["Family receipts", /\b(forwarded receipt|receipt|struk|kas keluarga)\b/i, "Import a receipt privately", "linked ledger chat · review duplicates"],
-  ["Family expenses", /\b(family|household|keluarga)\b/i, "Shared spending", "family group · shared ledger"],
+  ["Kas Keluarga", /\b(forwarded receipt|receipt|struk|kas keluarga|family|household|keluarga)\b/i, "Family spending: forward a text or a receipt", "family ledger chat · review duplicates"],
   ["Personal expenses", /\b(expenses?|spending|budget|outcome|pengeluaran)\b/i, "Personal budget /week", "linked personal group"],
-  ["Overtime", /\b(overtime|annual leave|leave|lembur|cuti|payroll|ot)\b/i, "Hours /ot and time off /leave", "linked calendar chat"],
-  ["Income", /\b(income|pendapatan|pemasukan)\b/i, "Read workbook /income last", "linked chat · read only"],
-  ["Goals", /\b(savings?|goals?|tabungan)\b/i, "Savings targets /goals", "linked group · synced ledger"],
+  ["Overtime", /\b(overtime|annual leave|leave|lembur|cuti|payroll|ot)\b/i, "Hours /ot, time off /leave, pay day", "private chat"],
+  ["Invest", /\b(invest|portfolio|holdings|saham|stocks?|savings?|goals?|tabungan|wishlist|wedding|nikah|income|pendapatan|pemasukan|net ?worth|kekayaan|cuan)\b/i, "Money: /short, goals, income, worth", "private chat · not a broker"],
   ["Food Diary", /\b(food|meals?|calories|kcal|lunch|dinner|makan|kalori)\b/i, "Record food and diners /recap week", "diary members · sender chooses diners"],
   ["Holiday", /\b(holiday|trips?|vacation|liburan|travel|flights?)\b/i, "Plan a trip /trip", "linked travel group"],
   ["Productivity", /\b(todo|chores?|habits?|reminders?|pengingat)\b/i, "Tasks /todo and habits", "linked group"],
-  ["Invest", /\b(invest|portfolio|holdings|saham|stocks?)\b/i, "Review holdings /short", "portfolio chat · not a broker"],
-  ["Trade Twin", /\b(twin|compare strategies)\b/i, "Comparison feed", "owner only · paused"],
-  ["TradeBot", /\b(tradebot|trading|paper trade)\b/i, "Check strategy mode", "paired operator · verify mode first"],
-  ["Sell", /\b(sell|resale|jual|lapak)\b/i, "Draft a listing from a photo", "linked seller chat · review before posting"],
-  ["Project Status", /\b(project status|revenue|product metrics|launch metrics)\b/i, "Product results", "paired reader"],
+  ["TradeBot", /\b(tradebot|trading|paper trade)\b/i, "Status on Cairn Dashboards, no Telegram", "runs on the Mac · quiet"],
   ["ReachPilot", /\b(reachpilot|outreach|jobs?|applications?|automation|approvals?|lamaran|job offer)\b/i, "Work queue /ahead", "linked operator · check action result"],
-  ["GlowBot", /\b(glowbot|assistant|drafts?|saved links)\b/i, "Notes and drafts /notes", "private owner tools"],
   ["Morrow", /\b(digest|headlines|news|berita)\b/i, "News /find", "readers · publication by operator"],
-  ["Nadaku", /\b(hsk|mandarin|chinese|nadaku)\b/i, "Study /lessons", "individual learner"],
   ["Cairn", /\b(cairn|handoffs?|computers?|sessions?)\b/i, "Status /tasks and decisions", "paired chat · computer actions via /do"],
 ];
 export function botGuide(query = '') {

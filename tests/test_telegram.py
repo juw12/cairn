@@ -1269,6 +1269,17 @@ class WorkerTest(unittest.TestCase):
         self.assertLess(len(guide["sent"][0]["body"]["text"]), 4096)
         self.assertFalse(stranger["sent"])
 
+    def test_bot_guide_names_the_bots_there_are(self):
+        # 20 Dec 2026: goals, income and the net worth answer in the Invest bot; the deleted bots are not named.
+        out = self.run_steps([*TWO, message(42, "/bots"), message(42, "/bots goals"), message(42, "/bots net worth"), message(42, "/bots keluarga")])
+        guide, goals, worth, family = out["results"][len(TWO):]
+        text = guide["sent"][0]["body"]["text"]
+        for gone in ("GlowBot", "Nadaku", "Trade Twin", "Project Status", "Sell", "Family expenses", "Income —", "Goals —"):
+            self.assertNotIn(gone, text)
+        self.assertIn("Invest —", goals["sent"][0]["body"]["text"])
+        self.assertIn("Invest —", worth["sent"][0]["body"]["text"])
+        self.assertIn("Kas Keluarga —", family["sent"][0]["body"]["text"])
+
     def test_the_other_commands(self):
         out = self.run_steps([*TWO, message(42, "/today"), message(42, "/help"), message(42, "/nonsense"), message(666, "/help")])
         today, help_, other, stranger = out["results"][len(TWO):]
