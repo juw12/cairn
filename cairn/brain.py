@@ -99,18 +99,34 @@ def find_brain_dir(root: Path, explicit: str | None = None) -> Path:
     if explicit:
         path = Path(explicit)
         return (path if path.is_absolute() else root / path).resolve()
+    # A vault is the brain as a whole, also when a brain/ folder turns up inside it later. On 19 Dec 2026 a
+    # computer whose copy of the vault had no .obsidian folder (it is never synced) made brain/ there, and from
+    # then on every computer wrote its new notes into that folder instead of next to the old ones.
+    if is_vault(root) or holds_notes_at_top(root):
+        return root.resolve()
     for name in ("brain", ".brain"):
         candidate = root / name
         if candidate.is_dir():
             return candidate.resolve()
-    if is_vault(root):
-        return root.resolve()
     return (root / "brain").resolve()
 
 
 def is_vault(root: Path) -> bool:
     """An Obsidian vault is opened as it is: the whole folder is the brain."""
     return (root / ".obsidian").is_dir()
+
+
+def holds_notes_at_top(root: Path) -> bool:
+    """A folder that is a brain already: a journal page and a task or a decision at its top level.
+
+    A vault synced to another computer has no .obsidian folder there, but its notes say what it is. A code
+    repository keeps its notes in brain/ and has none of these at the top."""
+
+    def has_notes(kind: str) -> bool:
+        folder = root / core.FOLDERS[kind]
+        return folder.is_dir() and any(folder.glob("*.md"))
+
+    return has_notes("journal") and (has_notes("task") or has_notes("decision"))
 
 
 _windows_io = threading.Lock()
@@ -196,7 +212,7 @@ class Brain:
                 target.mkdir(parents=True)
                 created.append(f"{folder}/")
         readme = self.dir / "README.md"
-        if not readme.exists() and not is_vault(self.dir):
+        if not readme.exists() and not is_vault(self.dir) and not holds_notes_at_top(self.dir):
             readme.write_text(BRAIN_README, encoding="utf-8")
             created.append("README.md")
         return created
