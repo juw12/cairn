@@ -107,7 +107,10 @@ def start_window(hidden: bool) -> bool:
         # No window: the work must not take the screen or the keyboard from the person. Signing in is done in a
         # window (the `window` command); a profile that is signed in works the same without one.
         flags += ["--headless=new"]
-    subprocess.Popen([chrome(), *flags, START], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    # A run opens the drive itself, once it is connected: a Chrome that starts with the drive's page was stuck on it
+    # for as long as it ran, and nothing could connect to it (23 Dec 2026).
+    subprocess.Popen([chrome(), *flags, "about:blank" if hidden else START],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(80):
         if answering():
             time.sleep(5)
@@ -146,8 +149,19 @@ def trim_profile() -> None:
         shutil.rmtree(profile() / name, ignore_errors=True)
 
 
-def the_page(playwright):
-    browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port()}", timeout=180000)
+def the_page(playwright, started: bool = False, tries: int = 3):
+    """The page this run works in. started: the run started this Chrome itself, so when it does not answer it is
+    closed and started again (asking the same one again does not help: a stuck Chrome stays stuck)."""
+    for attempt in range(1, tries + 1):
+        try:
+            browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port()}", timeout=180000)
+            break
+        except Exception:
+            if not started or attempt == tries:
+                raise
+            print(f"Chrome does not answer. Starting it again ({attempt} of {tries - 1})", flush=True)
+            stop_window(True)
+            start_window(hidden=True)
     context = browser.contexts[0]
     pages = [page for page in context.pages if "terabox" in page.url]
     page = pages[-1] if pages else context.new_page()
@@ -264,8 +278,12 @@ def to_recycle_bin(page, name: str) -> None:
     if checked:
         raise Stop("Other rows are ticked on the page. Nothing was removed.")
     row.scroll_into_view_if_needed()
-    row.hover()
-    page.wait_for_timeout(800)
+    box = row.bounding_box()
+    if not box:
+        raise Stop(f"The row called {name} is not drawn. Nothing was removed.")
+    # Straight to its place: hover() first waits for the row to stand still, more than a minute on a busy computer.
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_timeout(1500)
     row.locator("label.u-checkbox").first.click()
     page.wait_for_timeout(1200)
     row.locator("button[title=Delete]").click()
@@ -285,17 +303,31 @@ def to_recycle_bin(page, name: str) -> None:
     page.wait_for_timeout(5000)
 
 
-def upload(page, paths: list[Path], folder: bool, minutes: int = 180) -> None:
-    """Give the page's own upload field a folder or files, in the folder that is open, and wait for its count."""
-    button = page.locator("button:has-text('Upload')").first
-    box = button.bounding_box()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)  # the menu makes the file fields
-    page.wait_for_timeout(1500)
-    fields = page.locator("input[type=file]")
-    wanted = [index for index in range(fields.count()) if bool(fields.nth(index).evaluate("e => e.webkitdirectory")) == folder]
-    if not wanted:
-        raise Stop("TeraBox's page has no upload field of that kind any more.")
-    fields.nth(wanted[0]).set_input_files(str(paths[0]) if folder else [str(path) for path in paths])
+def upload_field(page, remote: str, folder: bool, tries: int = 100):
+    """The page's own field for a folder (or for files), in `remote`, which is open.
+
+    The page adds its fields after the rest of itself: half a minute after the button on a busy computer (seen on
+    23 Dec 2026), and now and then not in that load at all. So they are waited for, and halfway the folder is opened
+    once more."""
+    for attempt in range(tries):
+        if attempt == tries // 2:
+            go(page, remote)
+        box = page.locator("button:has-text('Upload')").first.bounding_box()
+        if box:  # an older page makes the fields when the pointer comes onto the button, so it comes from beside it
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] + 60)
+            page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.wait_for_timeout(1500)
+        fields = page.locator("input[type=file]")
+        for index in range(fields.count()):
+            if bool(fields.nth(index).evaluate("e => e.webkitdirectory")) == folder:
+                return fields.nth(index)
+    raise Stop("TeraBox's page shows no upload field of that kind, also after opening it again. Nothing was uploaded.")
+
+
+def upload(page, paths: list[Path], remote: str, folder: bool, minutes: int = 180) -> None:
+    """Give the page's own upload field a folder or files, in `remote`, which is open, and wait for its count."""
+    field = upload_field(page, remote, folder)
+    field.set_input_files(str(paths[0]) if folder else [str(path) for path in paths], timeout=300000)  # slow on a busy computer
     deadline = time.time() + minutes * 60
     last = ""
     while time.time() < deadline:
@@ -337,7 +369,7 @@ def upload_folder(page, local: Path, parent: str) -> dict:
     load_all(page)
     if local.name in names_shown(page):
         raise Stop(f"{parent.rstrip('/')}/{local.name} is on TeraBox already. Nothing was uploaded.")
-    upload(page, [local], folder=True)
+    upload(page, [local], parent, folder=True)
     there = listing(page, f"{parent.rstrip('/')}/{local.name}")
     wrong = not_right(files, there)
     renamed = {name: twin for name in files if name not in there and (twin := renamed_twin(name, files[name], there))}
@@ -366,7 +398,7 @@ def main(argv: list[str]) -> dict:
     started = start_window(hidden=True)
     try:
         with sync_playwright() as playwright:
-            page = the_page(playwright)
+            page = the_page(playwright, started)
             if not signed_in(page):
                 if command == "check":
                     return {"ok": True, "signedIn": False}

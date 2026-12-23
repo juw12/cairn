@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.error
 import urllib.request
@@ -207,6 +208,31 @@ class BrainTests(CloudCase):
         self.assertLess(commands.index("upload-folder"), commands.index("remove"))
         removed = next(call for call in self.drive.calls if call[0] == "remove")
         self.assertEqual(removed[1:], ("/Cairn backup", "brain", "brain 2001-01-01 0900"))
+
+    def test_an_old_copy_that_cannot_be_removed_does_not_undo_the_backup(self):
+        self.set_up()
+        base = self.tmp / "drive" / "Cairn backup"
+        for old in ("brain 2001-01-01 0900", "brain 2001-01-02 0900"):
+            (base / old).mkdir(parents=True)
+        said = []
+        for broken in ("remove", "list"):  # the page was too slow for the tidy-up
+            drive = self.drive
+
+            def slow(*args, log=print):
+                if args[0] == broken:
+                    raise cloud_backup.CloudError("Timeout 60000ms exceeded.")
+                return drive(*args, log=log)
+
+            with mock.patch.object(cloud_backup, "send", slow):
+                outcome = cloud_backup.sync(self.brain, log=said.append)
+            self.assertTrue(outcome["ok"])
+            reading = cloud_backup.status()
+            self.assertTrue(reading["last"]["ok"])
+            self.assertIn(reading["brain"]["folder"], self.drive.folders())
+        self.assertEqual(len(self.drive.folders()), 4)
+        self.assertEqual(len([line for line in said if "Older ones are still there too" in line]), 2, said)
+        cloud_backup.sync(self.brain, log=lambda line: None)  # the next run tidies up what was left
+        self.assertEqual(len(self.drive.folders()), 2)
 
     def test_a_run_that_fails_is_said_and_removes_nothing(self):
         self.set_up()
@@ -523,6 +549,97 @@ class HelperTests(unittest.TestCase):
         with self.assertRaises(cloud_terabox.Stop) as caught:
             cloud_terabox.signed_in(blank)
         self.assertIn("did not load", str(caught.exception))
+
+    def test_the_upload_field_is_waited_for_and_the_folder_opened_once_more(self):
+        class Field:
+            def __init__(self, directory):
+                self.directory = directory
+
+            def evaluate(self, script):
+                return self.directory
+
+        class Fields:
+            def __init__(self, fields):
+                self.fields = fields
+
+            def count(self):
+                return len(self.fields)
+
+            def nth(self, index):
+                return self.fields[index]
+
+        class Button:
+            first = property(lambda self: self)
+
+            def bounding_box(self):
+                return {"x": 300, "y": 130, "width": 100, "height": 40}
+
+        class Page:
+            """Its fields come after `late` waits, counted from the last time a folder was opened."""
+
+            url = "https://www.terabox.com/main?category=all"
+
+            def __init__(self, late, loads_without=0):
+                self.late, self.loads_without, self.waits, self.opened = late, loads_without, 0, []
+                self.mouse = mock.Mock()
+
+            def wait_for_timeout(self, milliseconds):
+                self.waits += 1
+
+            def locator(self, selector):
+                if "button" in selector:
+                    return Button()
+                there = self.waits >= self.late and len(self.opened) >= self.loads_without
+                return Fields([Field(False), Field(True)] if there else [])
+
+        def opened_again(page, remote):
+            page.opened.append(remote)
+            page.waits = 0
+
+        with mock.patch.object(cloud_terabox, "go", opened_again):
+            at_once = Page(late=0)
+            self.assertTrue(cloud_terabox.upload_field(at_once, "/Cairn backup", folder=True).directory)
+            self.assertFalse(cloud_terabox.upload_field(at_once, "/Cairn backup", folder=False).directory)
+            late = Page(late=30)  # half a minute and more after the button
+            self.assertTrue(cloud_terabox.upload_field(late, "/Cairn backup", folder=True).directory)
+            self.assertEqual(late.opened, [])
+            second_load = Page(late=5, loads_without=1)  # they never come in the first load
+            self.assertTrue(cloud_terabox.upload_field(second_load, "/Cairn backup", folder=True).directory)
+            self.assertEqual(second_load.opened, ["/Cairn backup"])
+            with self.assertRaises(cloud_terabox.Stop) as caught:
+                cloud_terabox.upload_field(Page(late=0, loads_without=9), "/Cairn backup", folder=True)
+            self.assertIn("no upload field of that kind", str(caught.exception))
+            self.assertIn("Nothing was uploaded", str(caught.exception))
+
+    def test_a_chrome_that_does_not_answer_is_started_again_but_never_the_persons_own(self):
+        page = types.SimpleNamespace(url="https://www.terabox.com/main", set_default_timeout=lambda milliseconds: None)
+        browser = types.SimpleNamespace(contexts=[types.SimpleNamespace(pages=[page])])
+        asked = []
+
+        def connect(address, timeout):
+            asked.append(address)
+            if len(asked) < needed:
+                raise TimeoutError("BrowserType.connect_over_cdp: Timeout 180000ms exceeded.")
+            return browser
+
+        playwright = types.SimpleNamespace(chromium=types.SimpleNamespace(connect_over_cdp=connect))
+        done = []
+        with mock.patch.object(cloud_terabox, "stop_window", lambda started: done.append("closed")), \
+                mock.patch.object(cloud_terabox, "start_window", lambda hidden: done.append("started")), mock.patch("builtins.print"):
+            needed = 3
+            self.assertIs(cloud_terabox.the_page(playwright, started=True), page)
+            self.assertEqual((len(asked), done), (3, ["closed", "started"] * 2))
+            asked.clear()
+            done.clear()
+            needed = 99
+            with self.assertRaises(TimeoutError):
+                cloud_terabox.the_page(playwright, started=True)
+            self.assertEqual((len(asked), done), (3, ["closed", "started"] * 2))
+            asked.clear()
+            done.clear()
+            with self.assertRaises(TimeoutError):  # a window the person has open is not closed under them
+                cloud_terabox.the_page(playwright, started=False)
+            self.assertEqual((len(asked), done), (1, []))
 
     def test_while_one_run_is_sending_another_is_turned_away(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

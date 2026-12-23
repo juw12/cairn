@@ -376,13 +376,17 @@ def _sync_brain(brain: Brain, key: str, log) -> dict:
     _step(f"Sending the brain ({size / 1e6:.0f} MB)", log)
     send("upload-folder", str(work), DRIVE_FOLDER, log=log)
     remove_tree(work)
-    # Only now, with the new copy checked on the drive, do older copies go (to the drive's recycle bin).
-    there = send("list", DRIVE_FOLDER, log=log).get("files", {})
-    older = sorted(folder for folder in there if folder == "brain" or folder.startswith("brain ") and folder != name)
-    extra = older[: max(0, len(older) - (KEEP_BRAINS - 1))]
-    if extra:
-        _step(f"Removing {len(extra)} older copy(ies) of the brain from the drive", log)
-        send("remove", DRIVE_FOLDER, *extra, log=log)
+    # Only now, with the new copy checked on the drive, do older copies go (to the drive's recycle bin). The brain is
+    # safe at this point: a tidy-up that does not work is said and left to the next run, and the run goes on.
+    try:
+        there = send("list", DRIVE_FOLDER, log=log).get("files", {})
+        older = sorted(folder for folder in there if folder == "brain" or folder.startswith("brain ") and folder != name)
+        extra = older[: max(0, len(older) - (KEEP_BRAINS - 1))]
+        if extra:
+            _step(f"Removing {len(extra)} older copy(ies) of the brain from the drive", log)
+            send("remove", DRIVE_FOLDER, *extra, log=log)
+    except CloudError as error:
+        log(f"The new copy is up. Older ones are still there too, the next run removes them ({error})")
     return {"at": _now(), "folder": name, "bytes": size, "files": len(entry["files"]) + 2, "head": entry.get("head", ""), "notes": entry["notes"]}
 
 
