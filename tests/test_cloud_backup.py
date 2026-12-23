@@ -641,6 +641,54 @@ class HelperTests(unittest.TestCase):
                 cloud_terabox.the_page(playwright, started=False)
             self.assertEqual((len(asked), done), (1, []))
 
+    def test_a_cold_chrome_in_a_background_job_gets_minutes_to_start(self):
+        clock = types.SimpleNamespace(now=0.0)
+        slow = types.SimpleNamespace(time=lambda: clock.now, sleep=lambda seconds: setattr(clock, "now", clock.now + seconds))
+        closed = []
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        with mock.patch.dict(os.environ, {"CAIRN_HOME": home}), mock.patch.object(cloud_terabox, "time", slow), \
+                mock.patch.object(cloud_terabox, "chrome", lambda: "chrome"), mock.patch.object(cloud_terabox.subprocess, "Popen") as popen, \
+                mock.patch.object(cloud_terabox, "stop_window", closed.append):
+            with mock.patch.object(cloud_terabox, "answering", lambda: "hidden" if clock.now >= 100 else ""):
+                self.assertTrue(cloud_terabox.start_window(hidden=True))  # up after 100 s: waited for, not given up on
+            self.assertEqual((closed, popen.call_count), ([], 1))
+            self.assertEqual(popen.call_args.args[0][-1], "about:blank")
+            clock.now = 0.0
+            with mock.patch.object(cloud_terabox, "answering", lambda: ""), self.assertRaises(cloud_terabox.Stop) as caught:
+                cloud_terabox.start_window(hidden=True)
+            self.assertIn("did not start in 5 minutes", str(caught.exception))
+            self.assertEqual(closed, [True])
+            self.assertLess(clock.now, 310)
+
+    def test_a_folder_that_is_there_is_not_made_again_when_its_row_comes_late(self):
+        made = []
+
+        class Box:
+            last = property(lambda self: self)
+
+            def fill(self, name):
+                made.append(name)
+
+            def press(self, key):
+                pass
+
+        page = types.SimpleNamespace(wait_for_timeout=lambda milliseconds: None, locator=lambda selector: Box(),
+                                     get_by_text=lambda text, exact: types.SimpleNamespace(first=types.SimpleNamespace(click=lambda: None)))
+        # What the drive says is in a folder, as the page is sent it. Its rows are not drawn yet.
+        drive = {"/": {"Cairn backup": 0}, "/Cairn backup": {}}
+
+        def listing(page, remote):
+            for name in made:
+                drive["/Cairn backup"].setdefault(name, 0)
+            return dict(drive[remote])
+
+        with mock.patch.object(cloud_terabox, "listing", listing), mock.patch.object(cloud_terabox, "names_shown", lambda page: []):
+            cloud_terabox.ensure_folder(page, "/Cairn backup")
+            self.assertEqual(made, [])
+            cloud_terabox.ensure_folder(page, "/Cairn backup/repos")
+            self.assertEqual(made, ["repos"])
+
     def test_while_one_run_is_sending_another_is_turned_away(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
