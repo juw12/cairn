@@ -107,7 +107,10 @@ def start_window(hidden: bool) -> bool:
         # No window: the work must not take the screen or the keyboard from the person. Signing in is done in a
         # window (the `window` command); a profile that is signed in works the same without one.
         flags += ["--headless=new"]
-    subprocess.Popen([chrome(), *flags, START], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    # A run opens the drive itself, once it is connected: a Chrome that starts with the drive's page was stuck on it
+    # for as long as it ran, and nothing could connect to it (23 Dec 2026).
+    subprocess.Popen([chrome(), *flags, "about:blank" if hidden else START],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(80):
         if answering():
             time.sleep(5)
@@ -146,8 +149,19 @@ def trim_profile() -> None:
         shutil.rmtree(profile() / name, ignore_errors=True)
 
 
-def the_page(playwright):
-    browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port()}", timeout=180000)
+def the_page(playwright, started: bool = False, tries: int = 3):
+    """The page this run works in. started: the run started this Chrome itself, so when it does not answer it is
+    closed and started again (asking the same one again does not help: a stuck Chrome stays stuck)."""
+    for attempt in range(1, tries + 1):
+        try:
+            browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port()}", timeout=180000)
+            break
+        except Exception:
+            if not started or attempt == tries:
+                raise
+            print(f"Chrome does not answer. Starting it again ({attempt} of {tries - 1})", flush=True)
+            stop_window(True)
+            start_window(hidden=True)
     context = browser.contexts[0]
     pages = [page for page in context.pages if "terabox" in page.url]
     page = pages[-1] if pages else context.new_page()
@@ -384,7 +398,7 @@ def main(argv: list[str]) -> dict:
     started = start_window(hidden=True)
     try:
         with sync_playwright() as playwright:
-            page = the_page(playwright)
+            page = the_page(playwright, started)
             if not signed_in(page):
                 if command == "check":
                     return {"ok": True, "signedIn": False}

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.error
 import urllib.request
@@ -609,6 +610,36 @@ class HelperTests(unittest.TestCase):
                 cloud_terabox.upload_field(Page(late=0, loads_without=9), "/Cairn backup", folder=True)
             self.assertIn("no upload field of that kind", str(caught.exception))
             self.assertIn("Nothing was uploaded", str(caught.exception))
+
+    def test_a_chrome_that_does_not_answer_is_started_again_but_never_the_persons_own(self):
+        page = types.SimpleNamespace(url="https://www.terabox.com/main", set_default_timeout=lambda milliseconds: None)
+        browser = types.SimpleNamespace(contexts=[types.SimpleNamespace(pages=[page])])
+        asked = []
+
+        def connect(address, timeout):
+            asked.append(address)
+            if len(asked) < needed:
+                raise TimeoutError("BrowserType.connect_over_cdp: Timeout 180000ms exceeded.")
+            return browser
+
+        playwright = types.SimpleNamespace(chromium=types.SimpleNamespace(connect_over_cdp=connect))
+        done = []
+        with mock.patch.object(cloud_terabox, "stop_window", lambda started: done.append("closed")), \
+                mock.patch.object(cloud_terabox, "start_window", lambda hidden: done.append("started")), mock.patch("builtins.print"):
+            needed = 3
+            self.assertIs(cloud_terabox.the_page(playwright, started=True), page)
+            self.assertEqual((len(asked), done), (3, ["closed", "started"] * 2))
+            asked.clear()
+            done.clear()
+            needed = 99
+            with self.assertRaises(TimeoutError):
+                cloud_terabox.the_page(playwright, started=True)
+            self.assertEqual((len(asked), done), (3, ["closed", "started"] * 2))
+            asked.clear()
+            done.clear()
+            with self.assertRaises(TimeoutError):  # a window the person has open is not closed under them
+                cloud_terabox.the_page(playwright, started=False)
+            self.assertEqual((len(asked), done), (1, []))
 
     def test_while_one_run_is_sending_another_is_turned_away(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
