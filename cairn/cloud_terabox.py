@@ -39,6 +39,9 @@ from pathlib import Path
 DEFAULT_PORT = 9333
 START = "https://www.terabox.com/main?category=all"
 ROW = "tr.wp-s-pan-table__body-row"
+# How long Chrome may take to start. A daily run is often a background job, which macOS slows down on purpose: on a
+# busy Mac a cold Chrome was still coming up after more than a minute there, and 40 s were given (23 Dec 2026).
+START_SECONDS = 300
 
 
 class Stop(Exception):
@@ -111,13 +114,14 @@ def start_window(hidden: bool) -> bool:
     # for as long as it ran, and nothing could connect to it (23 Dec 2026).
     subprocess.Popen([chrome(), *flags, "about:blank" if hidden else START],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    for _ in range(80):
+    deadline = time.time() + START_SECONDS
+    while time.time() < deadline:
         if answering():
             time.sleep(5)
             return True
         time.sleep(0.5)
     stop_window(True)
-    raise Stop("Chrome did not start.")
+    raise Stop(f"Chrome did not start in {START_SECONDS // 60} minutes. Nothing was changed; the next run tries again.")
 
 
 def stop_window(started: bool) -> None:
@@ -165,19 +169,19 @@ def the_page(playwright, started: bool = False, tries: int = 3):
     context = browser.contexts[0]
     pages = [page for page in context.pages if "terabox" in page.url]
     page = pages[-1] if pages else context.new_page()
-    page.set_default_timeout(60000)
+    page.set_default_timeout(180000)
     return page
 
 
 def go(page, remote: str) -> None:
-    """Open a folder and wait until the page has drawn itself: on a busy computer that takes from 3 s to a minute."""
+    """Open a folder and wait until the page has drawn itself: from 3 s to some minutes on a busy computer."""
     base = page.url.split("/main")[0] if "/main" in page.url else "https://www.terabox.com"
     try:
         page.goto(f"{base}/main?category=all&path=" + urllib.parse.quote(remote, safe=""), wait_until="commit", timeout=120000)
     except Exception:  # a slow page still arrives
         pass
     page.wait_for_timeout(3000)
-    for _ in range(45):
+    for _ in range(120):
         try:
             if page.get_by_text("New Folder", exact=True).count() or page.locator("input[type=password]").count():
                 break
@@ -232,7 +236,7 @@ def listing(page, remote: str) -> dict[str, int]:
     page.on("response", keep)
     try:
         go(page, remote)
-        for _ in range(30):  # an empty answer must be the folder being empty, not the page being slow
+        for _ in range(90):  # an empty answer must be the folder being empty, not the page being slow
             if answers:
                 break
             page.wait_for_timeout(2000)
@@ -253,18 +257,16 @@ def ensure_folder(page, remote: str) -> None:
     """Make every folder of the path that is not there yet."""
     parent = "/"
     for name in [part for part in remote.split("/") if part]:
-        go(page, parent)
-        load_all(page)
-        if name not in names_shown(page):
+        # Asked of the list the page is sent, not of the rows it has drawn so far: on a slow computer they come
+        # later, and a folder that is there would be made a second time.
+        if name not in listing(page, parent):
             page.get_by_text("New Folder", exact=True).first.click()
             page.wait_for_timeout(2000)
             box = page.locator("input.u-input__inner:visible:not([placeholder])").last  # the name field of the new row
             box.fill(name)
             box.press("Enter")
             page.wait_for_timeout(4000)
-            go(page, parent)
-            load_all(page)
-            if name not in names_shown(page):
+            if name not in listing(page, parent):
                 raise Stop(f"The folder {name} could not be made in {parent} on TeraBox.")
         parent = parent.rstrip("/") + "/" + name
 
@@ -365,9 +367,7 @@ def not_right(local: dict[str, int], remote: dict[str, int]) -> list[str]:
 def upload_folder(page, local: Path, parent: str) -> dict:
     files = {path.name: path.stat().st_size for path in local.iterdir() if path.is_file()}
     ensure_folder(page, parent)
-    go(page, parent)
-    load_all(page)
-    if local.name in names_shown(page):
+    if local.name in listing(page, parent):
         raise Stop(f"{parent.rstrip('/')}/{local.name} is on TeraBox already. Nothing was uploaded.")
     upload(page, [local], parent, folder=True)
     there = listing(page, f"{parent.rstrip('/')}/{local.name}")
