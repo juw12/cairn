@@ -33,7 +33,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import precedent, pro
+from . import precedent, pro, tasks
 from .brain import Brain
 
 DEFAULT_SETTINGS = {
@@ -46,7 +46,9 @@ DEFAULT_SETTINGS = {
     "max_rounds_per_goal": 40,
     "improve_rounds_after_done": 2,
     "auto_pull_queue": True,
+    "task_review_days": 0,  # every so many days: close open tasks that turn out to be finished (tasks.py); 0 is off
 }
+REVIEW = "task-review"  # the source of such a job
 
 STATUS_PATTERN = re.compile(r"STATUS:\s*(DONE|CONTINUE|BLOCKED)\b[:\s-]*(.*)", re.IGNORECASE)
 NEXT_PATTERN = re.compile(r"NEXT:\s*(.+)", re.IGNORECASE)
@@ -115,7 +117,7 @@ def update_settings(changes: dict) -> dict:
             if isinstance(default, bool):
                 value = bool(value)
             elif isinstance(default, int):
-                value = max(1, int(value))
+                value = max(0 if key == "task_review_days" else 1, int(value))
             else:
                 value = str(value)
             merged[key] = value
@@ -545,9 +547,28 @@ class Autopilot:
                 return job
         # While a job waits to retry, the queue is left alone: an outage must not turn every
         # queue task into a failing job.
-        if settings()["auto_pull_queue"] and not waiting:
-            return self.pull_from_queue()
-        return None
+        if waiting:
+            return None
+        return self.review_tasks() or (self.pull_from_queue() if settings()["auto_pull_queue"] else None)
+
+    def review_tasks(self, now: dt.datetime | None = None) -> dict | None:
+        """A job that looks after the open tasks, when its day has come and there is something to look at."""
+        days = settings()["task_review_days"]
+        if not days or not pro.allowed():
+            return None
+        now = now or dt.datetime.now()
+        mark = state_dir() / "task-review.json"
+        last = str(_load(mark, {}).get("day", ""))
+        if last > (now.date() - dt.timedelta(days=days)).isoformat():
+            return None
+        found = tasks.left_alone(self.brain.notes(), days, now.date().isoformat())
+        _save(mark, {"day": now.date().isoformat(), "tasks": [note["path"] for note in found]})
+        if not found:
+            return None
+        python = Path(sys.executable).with_name("python.exe") if os.name == "nt" else Path(sys.executable)
+        app = Path(__file__).resolve().parents[1]
+        command = f'"{python}" "{app / 'Cairn-cli.py'}" --root "{self.brain.root}"'
+        return create_job(tasks.review_goal(found, command), source=REVIEW)
 
     def pull_from_queue(self) -> dict | None:
         if not pro.allowed():
@@ -606,7 +627,7 @@ class Autopilot:
         elif status == "DONE":
             improved = job["improve_rounds"] + (1 if mode == "improve" else 0)
             changes["improve_rounds"] = improved
-            if improved >= config["improve_rounds_after_done"] or round_number >= config["max_rounds_per_goal"]:
+            if job.get("source") == REVIEW or improved >= config["improve_rounds_after_done"] or round_number >= config["max_rounds_per_goal"]:
                 changes["status"] = "done"
                 update_job(job["id"], **changes)
                 self.finish(get_job(job["id"]))

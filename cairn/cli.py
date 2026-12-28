@@ -1410,6 +1410,14 @@ def build_parser() -> argparse.ArgumentParser:
     precedent_parser.add_argument("--import-skill", default="", help="init: a standalone precedent skill folder to move in")
     precedent_parser.add_argument("--queue-file", default="", help="init: an old Queue.md whose open items become #queue tasks")
     precedent_parser.add_argument("--agent-app", default="", help="init: the old Precedent Agent app folder (job history)")
+    task_parser = sub.add_parser(
+        "task",
+        help="open tasks: list them, close one with what proves it, or write where it stands",
+        description='list | done NAME "what proves it" | note NAME "where it stands" | open NAME "why it is not done after all"',
+    )
+    task_parser.add_argument("action", nargs="?", default="list", choices=["list", "done", "note", "open"])
+    task_parser.add_argument("name", nargs="?", default="", help="the task's file name; its beginning is enough when only one begins so")
+    task_parser.add_argument("words", nargs="*")
     autopilot_parser = sub.add_parser(
         "autopilot",
         help="run your coding agent round after round on a goal, then on #queue #auto tasks",
@@ -1626,6 +1634,24 @@ def cmd_pro(brain: Brain, args) -> int:
     return 0
 
 
+def cmd_task(brain: Brain, args) -> int:
+    from . import tasks
+
+    if args.action == "list":
+        for note in tasks.open_tasks(brain.notes(), dt.date.today().isoformat()):
+            print(f"{note['touched'] or 'no date':<10}  {note['status']:<5}  {note['slug']}  {note['title'][:90]}")
+        return 0
+    status = {"done": "done", "open": "todo", "note": ""}[args.action]
+    try:
+        saved = tasks.write(brain, args.name, " ".join(args.words), status)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    said = {"done": "Closed", "open": "Open again", "note": "Noted in"}[args.action]
+    print(f"{said}: {saved['path']}")
+    return 0
+
+
 def cmd_autopilot(brain: Brain, args) -> int:
     from . import autopilot
 
@@ -1709,6 +1735,7 @@ def main(argv: list[str] | None = None) -> int:
         "connect": cmd_connect,
         "cloud": cmd_cloud,
         "precedent": cmd_precedent,
+        "task": cmd_task,
         "autopilot": cmd_autopilot,
         "pro": cmd_pro,
         "serve": cmd_serve,
