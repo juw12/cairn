@@ -984,6 +984,15 @@ class VibeWatchTests(unittest.TestCase):
         self.config.set("vibeWatchEverywhere", False)
         self.assertFalse(desktop.vibe_watch_options(self.config, self.brain.root)["everywhere"])
 
+    def test_a_brain_without_obsidian_takes_sessions_from_every_folder_too(self):
+        """Taking Obsidian and its settings folder away must not stop the recording."""
+        root = self.tmp / "notes only"
+        for path in ("journal/2026-12-28.md", "decisions/0001-a.md"):
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text("words", encoding="utf-8")
+        self.assertTrue(desktop.vibe_watch_options(self.config, root)["everywhere"])
+        self.assertEqual(Brain(root).dir, root.resolve())
+
     def test_the_app_keeps_the_github_minutes_fresh_unless_switched_off(self):
         """Without this the figure on the Vibe page, and on the phone, only moved when someone ran the CLI."""
         self.assertTrue(desktop.vibe_watch_options(self.config, self.brain.root)["github"])

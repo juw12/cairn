@@ -305,6 +305,26 @@ class OpenCodeTests(unittest.TestCase):
             self.sync()
             self.assertEqual({n["slug"]: n for n in sessions(self.brain)}[here["slug"]]["meta"]["machine"], "Renamed")
 
+    def test_a_second_note_of_the_same_session_is_ended(self):
+        make_db(self.db, [self.row("ses_twice", "Twice", 300, 200)])
+        started = watch._stamp(self.now - 300 * MINUTE)
+        for slug in ("twice", "twice-2"):
+            meta = {"title": "Twice", "type": "session", "status": "live", "tags": [], "created": started[:10], "started": started,
+                    "source": "opencode", "external": "ses_twice"}
+            self.brain.write(f"sessions/{slug}.md", core.serialize_note(meta, f"## Log\n\n- {started[11:]} start: Twice\n"), None)
+        self.sync()
+        self.assertNotIn("live", [note["status"] for note in sessions(self.brain)])
+
+    def test_two_computers_never_make_the_same_session_file(self):
+        self.assertEqual(vibe.name_mark(self.brain), "", "one computer keeps the short names")
+        for name in ("asus", "mac"):
+            self.brain.write(f"machines/{name}.md", "words", None)
+        paths = []
+        for name in ("ASUS EXPERTBOOK P5", "MacBook Pro 15,4"):
+            with mock.patch.object(vibe.machine, "device_name", return_value=name):
+                paths.append(vibe.start(self.brain, "Same goal")["path"])
+        self.assertTrue(paths[0].endswith("-same-goal-asus.md") and paths[1].endswith("-same-goal-macbook.md"), paths)
+
     def test_subagents_are_counted_not_listed_and_other_folders_skipped(self):
         make_db(self.db, [
             self.row("ses_parent", "Survey", 60, 40),

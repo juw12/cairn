@@ -288,6 +288,20 @@ class BrainCacheTests(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual([item["path"] for item in brain.files()], ["notes/map.canvas", "notes/深/ideas.md", "z.md"])
 
+    def test_search_puts_the_decision_before_the_chats_about_it(self):
+        from cairn.mcp import _search, search_notes
+
+        with tempfile.TemporaryDirectory() as root:
+            brain = Brain(root)
+            for name in ("one", "two"):
+                brain.write(f"sessions/{name}.md", "---\ntitle: spring preload value\ntype: session\nstatus: done\n---\n" + "spring preload value " * 9, None)
+            brain.write("decisions/0001-x.md", "---\ntitle: Preload of the spring\ntype: decision\nstatus: accepted\n---\nThe value is 3 N.", None)
+            first = search_notes(brain.notes(), "spring preload value")[0][1]
+            self.assertEqual(first["path"], "decisions/0001-x.md")
+            hits, exact = _search(brain.notes(), "spring preload newton")
+            self.assertEqual((len(hits), exact), (3, False), "one word may be missing when nothing holds them all")
+            self.assertEqual(search_notes(brain.notes(), "preload newton"), [], "but not one of two")
+
     def test_warm_search_observes_a_rename_and_status_change(self):
         from cairn.mcp import search_notes
 

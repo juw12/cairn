@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 
 from . import __version__, livesync, watch
-from .brain import NO_WINDOW, Brain, SyncError, clone_repo, repo_folder_name
+from .brain import NO_WINDOW, Brain, SyncError, clone_repo, holds_notes_at_top, is_vault, repo_folder_name
 from .phone import PHONE_PORT, PhoneAccess
 from .priority import keep_normal_priority
 from .server import attach_autopilot, make_server, switch_brain
@@ -436,7 +436,7 @@ def valid_repo(text: str) -> str:
 def vibe_watch_options(config: Config, root: Path) -> dict:
     """How the app watches for AI coding sessions in the open brain.
 
-    An Obsidian vault is a whole personal brain, so sessions from every folder belong in it; a brain
+    A folder of notes, Obsidian vault or not, is a personal brain: sessions from every folder belong in it; a brain
     inside one project only takes that project's sessions (the CLI default). Vector sessions are left
     to the assistant's own reports unless turned on: process detection can only guess. The closing
     reply of a finished OpenCode turn is copied into its note only when `vibeWatchReplies` is on.
@@ -448,7 +448,7 @@ def vibe_watch_options(config: Config, root: Path) -> dict:
     With `vibeWatchGithub` on, a copy of the repos made with `cairn vibe github copy` is kept up to date daily."""
     everywhere = config.get("vibeWatchEverywhere")
     if everywhere is None:
-        everywhere = (Path(root) / ".obsidian").is_dir()
+        everywhere = is_vault(Path(root)) or holds_notes_at_top(Path(root))  # Obsidian itself is not needed
     return {
         "opencode": True,
         "vector": bool(config.get("vibeWatchVector", False)),
