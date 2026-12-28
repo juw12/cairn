@@ -96,48 +96,71 @@ def _matches(note: dict, note_type: str, status: str, tag: str) -> bool:
     )
 
 
-def search_notes(notes: list[dict], query: str, note_type: str = "", limit: int = 10, *,
-                 status: str = "", tag: str = "") -> list[tuple[float, dict, str]]:
-    """Rank notes for a query: every word must appear somewhere; titles and tags weigh most."""
+def _weight(note: dict) -> float:
+    """How much a hit counts. The log of a chat repeats the words of the question that was asked in it, so in a
+    brain with thousands of them they push out the decision or the note that holds the answer."""
+    weight = 1.0
+    if note["type"] == "session":
+        weight = 0.3 if str(note["meta"].get("unnamed", "")).strip() or "goal not named yet" in note["title"] else 0.5
+    if note["status"] in ("superseded", "dropped", "rejected"):
+        weight *= 0.5
+    return weight
+
+
+def _search(notes: list[dict], query: str, note_type: str = "", limit: int = 10, *,
+            status: str = "", tag: str = "") -> tuple[list[tuple[float, dict, str]], bool]:
+    """The hits, and whether they hold every word. When no note does, the ones that miss a single word."""
     terms = [t.lower().lstrip("#") for t in _WORD_RE.findall(query or "") if t.strip("#")]
     if not terms:
-        return []
+        return [], True
     tag = (tag or "").lstrip("#").lower()
-    results = []
+    may_miss = 1 if len(terms) >= 3 else 0
+    full, near = [], []
     for note in notes:
         if not _matches(note, note_type, status, tag):
             continue
-        title = note["title"].lower()
+        title, path = note["title"].lower(), note["path"].lower()
         tags = " ".join(note["tags"]).lower()
         body = note["body"].lower()
-        score = 0.0
+        score, missed = 0.0, 0
         for term in terms:
-            in_title = term in title
-            in_tags = term in tags
+            in_title, in_tags, in_path = term in title, term in tags, term in path
             body_hits = body.count(term)
-            if not (in_title or in_tags or body_hits or term in note["path"].lower()):
-                break
-            score += 6 * in_title + 4 * in_tags + min(body_hits, 5) + (1 if term in note["path"].lower() else 0)
+            if not (in_title or in_tags or body_hits or in_path):
+                missed += 1
+                if missed > may_miss:
+                    break
+                continue
+            score += 6 * in_title + 4 * in_tags + min(body_hits, 5) + in_path
         else:
             if note["type"] == "decision":
                 score += 0.5  # the "why" is usually what an assistant is looking for
-            results.append((score, note))
+            (near if missed else full).append((score * _weight(note), note))
+    results = full or near
     results.sort(key=lambda item: (-item[0], -(item[1].get("mtime") or 0)))
     # A broad search can match thousands of notes. Only build excerpts for
     # the results the client will actually receive.
     selected = results[: max(1, min(int(limit or 10), 50))]
-    return [(score, note, _snippet(note["body"], terms)) for score, note in selected]
+    return [(score, note, _snippet(note["body"], terms)) for score, note in selected], bool(full) or not near
+
+
+def search_notes(notes: list[dict], query: str, note_type: str = "", limit: int = 10, *,
+                 status: str = "", tag: str = "") -> list[tuple[float, dict, str]]:
+    """Rank notes for a query: titles and tags weigh most, chat logs least. Every word must appear somewhere;
+    with three words or more, and no note that holds them all, one word may be missing."""
+    return _search(notes, query, note_type, limit, status=status, tag=tag)[0]
 
 
 # ---------------------------------------------------------------- tools
 
 
 def _tool_search(brain: Brain, args: dict) -> str:
-    hits = search_notes(brain.notes(), args.get("query", ""), args.get("type", ""), args.get("limit", 10),
-                        status=args.get("status", ""), tag=args.get("tag", ""))
+    hits, exact = _search(brain.notes(), args.get("query", ""), args.get("type", ""), args.get("limit", 10),
+                          status=args.get("status", ""), tag=args.get("tag", ""))
     if not hits:
         return f"Nothing in the brain matches {args.get('query', '')!r}."
-    lines = [f"{len(hits)} match(es) for {args.get('query', '')!r}:"]
+    lines = [f"{len(hits)} match(es) for {args.get('query', '')!r}:" if exact else
+             f"No note holds every word of {args.get('query', '')!r}. {len(hits)} that miss one word:"]
     for _, note, snippet in hits:
         lines.append(_summary_line(note))
         if snippet:
@@ -412,7 +435,7 @@ _REF = {"type": "string", "description": "Note path (tasks/ship-v1.md), slug (sh
 TOOLS: list[dict] = [
     {
         "name": "search",
-        "description": "Search ideas, tasks, decisions, notes and journal pages. Every word must match; titles and tags rank first. Use it before answering 'why did we...' questions.",
+        "description": "Search ideas, tasks, decisions, notes and journal pages. Titles and tags rank first, chat logs last; when no note holds every word, those that miss one are shown. Use it before answering 'why did we...' questions.",
         "inputSchema": {
             "type": "object",
             "properties": {

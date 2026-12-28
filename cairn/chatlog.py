@@ -211,7 +211,7 @@ def _open(brain: Brain, folder, agent: str, title: str, unnamed: bool, now: dt.d
     except OSError:
         taken = []
     today = now.date().isoformat()
-    path = core.note_path("session", title, taken, today)
+    path = core.note_path("session", title, taken, today, vibe.name_mark(brain))
     meta = {"title": title, "type": "session", "status": "live", "tags": [], "created": today, "started": _stamp(now),
             "machine": machine.device_name()}
     if agent:

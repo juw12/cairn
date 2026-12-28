@@ -224,8 +224,11 @@ def unique_slug(base: str, taken: set[str]) -> str:
     return f"{base}-{number}"
 
 
-def note_path(note_type: str, title: str, existing_paths: list[str], today: str) -> str:
-    """Relative path (inside brain/) for a new note, following the naming rules."""
+def note_path(note_type: str, title: str, existing_paths: list[str], today: str, device: str = "") -> str:
+    """Relative path (inside brain/) for a new note, following the naming rules.
+
+    `device` goes into the name of a session: two computers that share a brain and write a session with the
+    same title on the same day would otherwise make the same file, and the sync stops on it."""
     folder = FOLDERS.get(note_type, "notes")
     taken = {p[len(folder) + 1 : -3] for p in existing_paths if p.startswith(folder + "/") and p.endswith(".md")}
     if note_type == "journal":
@@ -235,7 +238,7 @@ def note_path(note_type: str, title: str, existing_paths: list[str], today: str)
         numbers = [int(m.group(1)) for name in taken if (m := re.match(r"^(\d{4})-", name))]
         slug = f"{(max(numbers) + 1 if numbers else 1):04d}-{slug}"
     elif note_type == "session":
-        slug = f"{today}-{slug}"
+        slug = f"{today}-{slug}" + (f"-{slugify(device)}" if device else "")
     return f"{folder}/{unique_slug(slug, taken)}.md"
 
 

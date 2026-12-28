@@ -612,7 +612,7 @@ def sync_opencode(brain: Brain, sessions: list[dict], now_ms: int, idle_minutes:
         note = existing.get(session["id"])
         if note is None:
             meta, body = _opencode_note(session, computed)
-            path = core.note_path("session", session["title"], paths, meta["created"])
+            path = core.note_path("session", session["title"], paths, meta["created"], vibe.name_mark(brain))
             brain.write(path, core.serialize_note(meta, body), None)
             paths.append(path)
             counts["created"] += 1
@@ -666,19 +666,28 @@ def close_missing_opencode(brain: Brain, seen_ids, now_ms: int, idle_minutes: in
 
     A script that deletes its sessions when it is done (or an archived or very old session) never shows
     up again, so nothing would ever close its note. It waits `idle_minutes` from the note's own last
-    activity first, so a session that is merely slow to appear is left alone."""
+    activity first, so a session that is merely slow to appear is left alone.
+
+    Two watchers that start together can each write a note for the same session. Only one of the two is
+    followed after that, so the other is ended here as well: it stayed "live" for weeks."""
     seen = set(seen_ids)
     now = core.stamp_minutes(_stamp(now_ms))
     closed = 0
-    for external, note in _external_index(brain, "opencode").items():
-        if note["status"] != "live" or external in seen or elsewhere(note):
+    followed = {external: note["path"] for external, note in _external_index(brain, "opencode").items()}
+    for note in vibe.live_sessions(brain):
+        external = str(note["meta"].get("external", ""))
+        if note["meta"].get("source") != "opencode" or not external or elsewhere(note):
+            continue
+        twin = followed.get(external) != note["path"]
+        if external in seen and not twin:
             continue
         last = core.session_last_activity(note)
         if last is None or now - last < idle_minutes:
             continue
         figures = (str(note["meta"].get(key, "")).strip() for key in ("added", "removed", "files", "commits"))
         status = "shipped" if any(figure.isdigit() and int(figure) for figure in figures) else "done"
-        closed += _close(brain, note, status, last, "auto-detected, the session is no longer in OpenCode")
+        closed += _close(brain, note, status, last,
+                         "a second note of the same session" if twin else "auto-detected, the session is no longer in OpenCode")
     return closed
 
 

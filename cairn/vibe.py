@@ -120,6 +120,16 @@ def live_session(brain: Brain, slug: str = "") -> dict | None:
     return here[-1] if here else None
 
 
+def name_mark(brain: Brain) -> str:
+    """What this computer adds to the file name of its sessions: the first word of its name, and only in a
+    brain that more than one computer writes to (each keeps a note in machines/)."""
+    try:
+        computers = sum(1 for entry in (brain.dir / "machines").iterdir() if entry.suffix == ".md")
+    except OSError:
+        return ""
+    return machine.device_name().split(" ")[0] if computers > 1 else ""
+
+
 def own_sessions(live: list[dict]) -> list[dict]:
     """The live sessions an assistant on this computer can mean when it names none: this computer's,
     and not the ones the watcher keeps for another app's runs (`source: opencode`), which are written
@@ -201,7 +211,7 @@ def start(brain: Brain, title: str, task: str = "", agent: str = "") -> dict:
         raise VibeError("Give the session a goal, e.g. cairn vibe start \"add dark mode\"")
     today = dt.date.today().isoformat()
     existing = [f["path"] for f in brain.files()]
-    path = core.note_path("session", title, existing, today)
+    path = core.note_path("session", title, existing, today, name_mark(brain))
     meta = {"title": title, "type": "session", "status": "live", "tags": [], "created": today, "started": now_stamp()}
     meta["machine"] = machine.device_name()  # which computer it runs on, for the device switch on the Vibe page
     if task:
