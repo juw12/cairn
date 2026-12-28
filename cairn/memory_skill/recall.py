@@ -25,6 +25,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # leave no __pycache__ in the AI app's skills folder
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
+import lessons  # noqa: E402
 
 
 def handed_over(brain, session: str = "") -> str:
@@ -80,7 +81,8 @@ def from_this_computer(options) -> str:
     brain = common.open_brain()
     entry = common.checkin(brain, getattr(options, "task", "") or "")
     if options.command == "rules":
-        return rules(brain, entry)
+        past = lessons.told(brain.dir, options.task) if options.task else ""
+        return rules(brain, entry) + (f"\n\n{past}" if past else "")
     if entry and entry.get("state") == "opened":
         # The chat did not start with `rules`: it still has to learn that it is on the page, and how to name it.
         print(on_cairn(entry), file=sys.stderr, end="")
@@ -89,7 +91,9 @@ def from_this_computer(options) -> str:
         for key in ("type", "status", "tag"):
             if value := getattr(options, key):
                 arguments[key] = value
-        return common.call(brain, "search", arguments)
+        found = common.call(brain, "search", arguments)
+        past = "" if options.tag.lstrip("#") == "lesson" else lessons.told(brain.dir, options.query, 3)
+        return found + (f"\n\n{past}" if past else "")
     if options.command == "read":
         return common.call(brain, "read_note", {"path": options.note})
     if options.command == "recent":
