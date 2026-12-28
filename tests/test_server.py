@@ -294,7 +294,7 @@ class BrainCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             brain = Brain(root)
             for name in ("one", "two"):
-                brain.write(f"sessions/{name}.md", "---\ntitle: spring preload value\ntype: session\nstatus: done\n---\nspring preload value " * 1 + "spring preload value " * 9, None)
+                brain.write(f"sessions/{name}.md", "---\ntitle: spring preload value\ntype: session\nstatus: done\n---\n" + "spring preload value " * 9, None)
             brain.write("decisions/0001-x.md", "---\ntitle: Preload of the spring\ntype: decision\nstatus: accepted\n---\nThe value is 3 N.", None)
             first = search_notes(brain.notes(), "spring preload value")[0][1]
             self.assertEqual(first["path"], "decisions/0001-x.md")

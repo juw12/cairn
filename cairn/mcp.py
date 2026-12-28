@@ -101,7 +101,7 @@ def _weight(note: dict) -> float:
     brain with thousands of them they push out the decision or the note that holds the answer."""
     weight = 1.0
     if note["type"] == "session":
-        weight = 0.3 if str(note["meta"].get("unnamed", "")).strip() or "goal not named yet" in note["title"] else 0.5
+        weight = 0.25 if str(note["meta"].get("unnamed", "")).strip() or "goal not named yet" in note["title"] else 0.4
     if note["status"] in ("superseded", "dropped", "rejected"):
         weight *= 0.5
     return weight
