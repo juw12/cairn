@@ -3,6 +3,7 @@
 
     remember.py note "Short title" --body "What to remember." [--tags a,b]
     remember.py decision "Short title" --decision "..." [--context "..."] [--options "..."] [--consequences "..."]
+    remember.py mistake "what went wrong" --fix "what to do instead" [--tags a,b] [--again "path" | --new]
     remember.py check                            is the brain's copy on its git remote up to date?
     remember.py handoff "Short title" --to "computer" [--to "another"] --body "What it must know or do."
     remember.py answer "a few words of the conversation" --says picked-up|done|note|closed [--text "..."]
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import os
 import re
 import subprocess
 import sys
@@ -31,6 +33,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # leave no __pycache__ in the AI app's skills folder
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
+import lessons  # noqa: E402
 
 SECRET_SIGNS = re.compile(
     r"(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
@@ -164,6 +167,40 @@ def check_github() -> int:
     return 0
 
 
+SEEN_AGAIN = re.compile(r"^- Seen again ", re.MULTILINE)
+ALIKE = 0.5  # a lesson whose title covers this much of the new one is probably the same mistake
+
+
+def seen_again(brain, options, today: str) -> int:
+    """The same mistake once more: counted in its own note, so the count says when words are not enough."""
+    path = (brain.dir / options.again).resolve()
+    if (brain.dir.resolve() not in path.parents or not path.is_file()
+            or not lessons.TAGGED.search(path.read_text(encoding="utf-8", errors="replace")[:3000])):
+        raise SystemExit(f"Not saved: {options.again} is not a lesson in the brain.")
+    content = path.read_text(encoding="utf-8")
+    with open(path, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(("" if content.endswith("\n") else "\n")
+                     + f"- Seen again {today}: {options.title}. Do instead: {options.fix}.\n")
+    times = 1 + len(SEEN_AGAIN.findall(path.read_text(encoding="utf-8")))
+    common.saved_step(brain, f"mistake seen {times} times: {options.title}")
+    print(f"Seen {times} times now. Words alone did not prevent it: fix the cause, with a check or test in the "
+          "tool, else a script, else a line in the skill for that work.")
+    return 0 if check(brain, path) else 1
+
+
+def looks_like_an_old_one(brain, options) -> bool:
+    try:
+        alike = [hit for hit in lessons.find(brain.dir, options.title, 3, only_brain=True) if hit[1] >= ALIKE]
+    except Exception:  # noqa: BLE001 - saving comes first
+        return False
+    if alike:
+        print("NOT saved yet: this may have happened before.")
+        for _, _, where, title in alike:
+            print(f"- {title[:300]}  [{where}]")
+        print('The same mistake: run it again with --again "<that path>". Another one: with --new.')
+    return bool(alike)
+
+
 REPORTS = ("begin", "step", "finish")
 
 
@@ -187,6 +224,9 @@ def report(options) -> int:
                 raise SystemExit('Say what the chat is doing: remember.py begin "the request in one line"')
             entry = chatlog.checkin(brain, here, agent=app, task=text)
             print(f"On Cairn: {entry['path']} ({entry['state']})")
+            past = lessons.told(brain.dir, text)
+            if past:
+                print("\n" + past)
         elif options.command == "step":
             entry = chatlog.step(brain, here, text, kind=options.kind, progress=options.progress, agent=app)
             print(f"Logged in {entry['path']}")
@@ -224,6 +264,14 @@ def main(argv: list[str] | None = None) -> int:
     note.add_argument("title")
     note.add_argument("--body", required=True)
     note.add_argument("--tags", default="")
+    mistake = commands.add_parser("mistake")
+    mistake.add_argument("title")
+    mistake.add_argument("--fix", required=True)
+    mistake.add_argument("--tags", default="")
+    mistake.add_argument("--by", default="", help="the AI app, when its chats are not reported through this skill")
+    known = mistake.add_mutually_exclusive_group()
+    known.add_argument("--again", default="", metavar="PATH", help="the lesson that already covers it")
+    known.add_argument("--new", action="store_true", help="it looks like an old one, but is another")
     decision = commands.add_parser("decision")
     decision.add_argument("title")
     decision.add_argument("--decision", required=True)
@@ -272,7 +320,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     tags = [tag.strip().lstrip("#") for tag in options.tags.split(",") if tag.strip().lstrip("#")]
-    if options.command == "decision":
+    if options.command == "mistake":
+        options.title, options.fix = (" ".join(text.split()).rstrip(".") for text in (options.title, options.fix))
+        refuse_secrets(options.title, options.fix)
+        if not options.title or not options.fix:
+            raise SystemExit("Not saved: say what went wrong, and in --fix what to do instead.")
+        if options.by:
+            os.environ["CAIRN_NO_CHECKIN"] = "1"
+        if in_cloud and options.again:
+            raise SystemExit("Not saved: counting a mistake again needs the brain's folder on this computer.")
+        if not in_cloud:
+            brain = common.open_brain()
+            if options.again:
+                return seen_again(brain, options, dt.date.today().isoformat())
+            if not options.new and looks_like_an_old_one(brain, options):
+                return 3
+        body = f"What went wrong: {options.title}.\n\nDo instead: {options.fix}.\n"
+        tags = list(dict.fromkeys(["lesson", "mistake", *([options.by] if options.by else []), *tags]))
+        options.title, options.command = f"Lesson: {options.title}", "note"
+    elif options.command == "decision":
         refuse_secrets(options.title, options.context, options.options, options.decision, options.consequences)
         body = decision_body(options)
     else:

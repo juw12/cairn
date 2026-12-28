@@ -35,7 +35,7 @@ from .brain import Brain
 SKILL_NAME = "cairn-memory"
 MARKER = ".cairn-connect.json"
 SOURCE = Path(__file__).resolve().parent / "memory_skill"
-COPIED = ("recall.py", "remember.py", "common.py", "cloud.py")
+COPIED = ("recall.py", "remember.py", "common.py", "cloud.py", "lessons.py")
 # A chat of these apps is put on the Vibe page by the skill itself (cairn/chatlog.py). Not OpenCode's: the
 # watcher reads its sessions from OpenCode's own database, and a second note would count each one twice.
 CHECKS_IN = ("vector", "claude", "codex")

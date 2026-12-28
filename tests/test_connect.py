@@ -276,7 +276,8 @@ class SkillScriptsTests(ConnectCase):
 
         self.run_script("recall.py", "search", "remote check")
         self.assertEqual(sorted(path.name for path in self.vector_skill.iterdir()),
-                         sorted(["SKILL.md", "recall.py", "remember.py", "common.py", "cloud.py", "config.json", connect.MARKER]))
+                         sorted(["SKILL.md", "recall.py", "remember.py", "common.py", "cloud.py", "lessons.py", "config.json",
+                                 connect.MARKER]))
         self.assertEqual(self.connect("vector"), {"vector": "unchanged"})
 
     def test_the_scripts_carry_a_conversation_with_another_computer(self):
@@ -355,6 +356,27 @@ class SkillScriptsTests(ConnectCase):
         self.assertEqual(kept.returncode, 0, kept.stderr)
         self.assertIn("Not sent yet", kept.stdout)
         self.assertNotIn("Sent: it is on the brain's remote now.", kept.stdout)
+
+    def test_a_mistake_is_told_before_the_next_work_and_counted_when_it_comes_back(self):
+        self.connect("vector")
+        what = "The blue lighthouse server was restarted twice during a backup"
+        saved = self.run_script("remember.py", "mistake", what, "--fix", "Read the backup log first", "--tags", "harbour")
+        self.assertEqual(saved.returncode, 0, saved.stdout + saved.stderr)
+        for command in (("recall.py", "rules", "--task", "restart the lighthouse server"),
+                        ("recall.py", "search", "lighthouse server"), ("lessons.py", "lighthouse server backup")):
+            told = self.run_script(*command)
+            self.assertIn("PAST MISTAKES", told.stdout, command)
+            self.assertIn("blue lighthouse", told.stdout)
+        self.assertNotIn("PAST MISTAKES", self.run_script("recall.py", "rules", "--task", "bake bread").stdout)
+        note = next(self.brain.dir.glob("notes/*.md"))
+        again = self.run_script("remember.py", "mistake", what, "--fix", "Read the backup log first")
+        self.assertEqual((again.returncode, len(list(self.brain.dir.glob("notes/*.md")))), (3, 1), again.stdout)
+        counted = self.run_script("remember.py", "mistake", what, "--fix", "Read the log", "--again", f"notes/{note.name}")
+        self.assertIn("Seen 2 times", counted.stdout, counted.stderr)
+        self.assertIn("- Seen again ", note.read_text(encoding="utf-8"))
+        self.assertEqual(self.run_script("remember.py", "mistake", what, "--fix", "Read it", "--new").returncode, 0)
+        outside = self.run_script("remember.py", "mistake", what, "--fix", "x", "--again", "../../other.md")
+        self.assertNotEqual(outside.returncode, 0)
 
     def test_a_secret_is_refused(self):
         self.connect("vector")

@@ -62,6 +62,18 @@ preference, a lesson or a handoff that another chat or device will need. Say wha
 - After each save the script prints a check: the file on this computer, and whether the brain's copy on its
   git remote is up to date. Report a failed check; do not call it saved.
 
+## No mistake twice
+
+- `recall.py rules --task`, `recall.py search` and `remember.py begin` print the PAST MISTAKES that fit the work.
+  Follow them. `lessons.py "the work"` shows more.
+- The user corrects you, a check was wrong, or something fails for a reason that will come back: save it at
+  once, without being asked, not at the end of the chat.
+
+      remember.py mistake "what went wrong" --fix "what to do instead" --tags project
+
+- "NOT saved yet" (exit code 3) means it looks like an old one. The same mistake: again with `--again "<path>"`,
+  then fix the cause in the tool, not only in words. Another one: again with `--new`.
+
 ## Other computers
 
 The brain is shared by the user's computers, and they leave each other messages in it (Cairn shows them on
