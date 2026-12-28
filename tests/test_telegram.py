@@ -1553,7 +1553,7 @@ class WorkerTest(unittest.TestCase):
                               trouble(60, problems=["the brain has work that is not on GitHub yet"])])
         first, same, more, none, off, silent, state, on, back = out["results"][len(TWO):]
         self.assertEqual(first["sent"][0]["body"]["text"], "Needs a look: the session watcher stopped (Mac).")
-        self.assertEqual(labels(first["sent"][0]["body"]["reply_markup"]), [["Get 2 ideas", "Draft or check"], ["Overview", "Turn alerts off"]])
+        self.assertEqual(labels(first["sent"][0]["body"]["reply_markup"]), [["Overview", "Turn alerts off"]])  # no "Get 2 ideas" / "Draft or check" under an alert
         self.assertEqual(same["sent"], [])
         self.assertEqual(more["sent"][0]["body"]["text"], "Needs a look: 1 check failed in today's sessions.")
         self.assertEqual((none["sent"], silent["sent"]), ([], []))
@@ -1608,7 +1608,7 @@ class WorkerTest(unittest.TestCase):
         body = sent["sent"][0]["body"]
         self.assertEqual(body["text"], "<b>Status:</b> importer ready")
         self.assertTrue(body["disable_notification"])
-        self.assertEqual(labels(body["reply_markup"]), [["Get 2 ideas", "Draft or check"]])
+        self.assertNotIn("reply_markup", body)  # what a program says comes with no choice under it
         self.assertIn(["▶ 1", "▶ 2"], labels(live["sent"][0]["body"]["reply_markup"]))
         self.assertEqual(len(repeated["sent"]), 1)
         current = json.loads(out["kept"]["jobs"])
@@ -1675,7 +1675,7 @@ class WorkerTest(unittest.TestCase):
         self.assertTrue(first["sent"][0]["body"]["disable_notification"])
         added = second["sent"][0]["body"]
         self.assertEqual((added["chat_id"], added["message_id"], added["text"]), (42, 500, "Closed 2 tasks.\n\n<b>Parked:</b> the budget review."))
-        self.assertEqual(labels(added["reply_markup"]), [["Get 2 ideas", "Draft or check"]])
+        self.assertNotIn("reply_markup", added)
         self.assertNotIn("disable_notification", loud["sent"][0]["body"])  # words that ring stay a message of their own
         self.assertEqual(third["sent"][0]["body"]["text"], "Closed 2 tasks.\n\n<b>Parked:</b> the budget review.\n\nDrafted the reminder.")
         self.assertEqual((gone["sent"][1]["body"]["text"], gone["sent"][1]["body"]["disable_notification"]), ("The message is gone.", True))
@@ -1712,7 +1712,7 @@ class WorkerTest(unittest.TestCase):
         under = closed["sent"][0]["body"]
         self.assertEqual((closed["sent"][0]["method"], under["message_id"]), ("editMessageText", 500))
         self.assertEqual(under["text"], "Send the reminder to the supplier?\n\n<b>You answered:</b> idk, you decide\nI kept the draft. Nothing was sent.")
-        self.assertEqual(labels(under["reply_markup"]), [["Get 2 ideas", "Draft or check"]])
+        self.assertNotIn("reply_markup", under)
         self.assertEqual(empty["body"], {"asks": []})
         self.assertEqual([call["method"] for call in late["sent"]], ["answerCallbackQuery"])
         self.assertEqual(late["sent"][0]["body"]["text"], "This one is settled already.")
