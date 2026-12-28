@@ -1316,7 +1316,7 @@ async function show(env, fetchImpl, now, view, bot, chatId, messageId = null, wo
   if (!model.pcs.length) {
     const words = report(model.legacy, now);
     if (kept) kept.lines = escapeHtml(words);
-    const answer = await telegram(fetchImpl, bot.token, "sendMessage", { chat_id: chatId, text: words, reply_markup: followKeys, disable_web_page_preview: true });
+    const answer = await telegram(fetchImpl, bot.token, "sendMessage", { chat_id: chatId, text: words, disable_web_page_preview: true });
     return answer.ok ? { sent: true } : { sent: false, why: String(answer.description || "telegram_refused") };
   }
   const made = await compose(model, view, !wordsOnly);
@@ -1876,7 +1876,7 @@ async function alert(env, fetchImpl, now, short, facts, several) {
       chat_id: chat.id,
       text: joined(listed("Needs a look", fresh, ".")),
       parse_mode: "HTML",
-      reply_markup: { inline_keyboard: [[nextKey, continueKey], [{ text: "Overview", callback_data: "v:all" }, { text: "Turn alerts off", callback_data: "p:off" }]] },
+      reply_markup: { inline_keyboard: [[{ text: "Overview", callback_data: "v:all" }, { text: "Turn alerts off", callback_data: "p:off" }]] },
     });
     sent = Boolean(answer.ok);
     if (sent) times.push(now);
@@ -2015,7 +2015,8 @@ async function sayIt(request, env, fetchImpl, now) {
   const to = await paired(env);
   if (!to) return json({ error: "not_paired" }, 409);
   if (!(await mayTalk(env, now))) return json({ error: "too_many_today" }, 429);
-  const message = { chat_id: to.chat.id, disable_web_page_preview: true, reply_markup: followKeys };
+  // No "Get 2 ideas" / "Draft or check" under what a program says (Juwen, 28 Dec 2026: he never wants a choice under a report).
+  const message = { chat_id: to.chat.id, disable_web_page_preview: true };
   const sent = input.quiet ? await sayQuietly(env, fetchImpl, to.bot.token, message, text, now) : await telegram(fetchImpl, to.bot.token, "sendMessage", { ...message, text });
   return sent.ok ? json({ ok: true }) : json({ error: "telegram_refused" }, 502);
 }
@@ -2097,7 +2098,7 @@ async function askDone(request, env, fetchImpl, now) {
   const line = words(input.text, 300);
   const taken = line || "Not asked any more.";
   const under = choice === undefined ? { html: escapeHtml(taken), plain: taken } : answered(choice, line);
-  if (to && ask.message) await showAsk(fetchImpl, to.bot.token, "editMessageText", { chat_id: to.chat.id, message_id: ask.message, reply_markup: followKeys }, ask, under);
+  if (to && ask.message) await showAsk(fetchImpl, to.bot.token, "editMessageText", { chat_id: to.chat.id, message_id: ask.message }, ask, under);
   await Promise.all([save(env, "asks", asks.filter((entry) => entry !== ask)), env.STORE.delete("asked:" + ask.id)]);
   return json({ ok: true, answer: choice === undefined ? null : choice });
 }
