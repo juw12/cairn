@@ -143,8 +143,7 @@ const HELP =
   "/handoffs · between the computers\n" +
   "\n" +
   "<b>Buttons under a message</b>\n" +
-  "· Get 2 ideas: advice only. Nothing changes.\n" +
-  "· Draft or check: tap Run to start, or Cancel to stop.\n\n" +
+  "· An order waits for you: tap Run to start, or Cancel to stop.\n\n" +
   "<b>Ask and tell</b>\n" +
   "· A question: write it (or /ask ...) and a computer that is on answers it from the brain.\n" +
   "· To pick the computer, begin with its name: <code>mac what is still open</code>\n" +
@@ -714,10 +713,8 @@ export function captionList(model, view) {
 
 const LISTS = ["live", "tasks", "hand"];
 
-// The message itself holds the context. Button data stays short and never includes private text.
-const nextKey = { text: "Get 2 ideas", callback_data: "f:next" };
-const continueKey = { text: "Draft or check", callback_data: "f:continue" };
-const followKeys = { inline_keyboard: [[nextKey, continueKey]] };
+// No "Get 2 ideas" / "Draft or check" under any message (Juwen, 29 Dec 2026: "remove it"). A tap on one under an old
+// message is still answered (f:next, f:continue below).
 
 // The buttons under a view: the other views, and the same one again.
 export function keyboard(model, view) {
@@ -735,7 +732,6 @@ export function keyboard(model, view) {
   if (listed) last.push({ text: "Run a command", callback_data: "m:run" });
   const follow = [];
   const can = (kind) => model.pcs.some((pc) => Array.isArray(pc.facts.can) && pc.facts.can.includes(kind));
-  if (can("ask")) follow.push(nextKey);
   if (can("do")) {
     // Pick the exact row from the displayed snapshot, not a newer, reordered status.
     if (LISTS.includes(view)) {
@@ -745,7 +741,7 @@ export function keyboard(model, view) {
       }
     } else if (view === "all" && openTasks(model).total) {
       follow.push({ text: "Pick a task", callback_data: "v:tasks" });
-    } else follow.push(continueKey);
+    }
   }
   if (follow.length) rows.push(follow);
   if (model.questions?.length) rows.push([{ text: `Answer a question (${model.questions.length})`, callback_data: "f:open" }]);
@@ -1821,7 +1817,7 @@ async function jobMove(request, env, who, fetchImpl, now, done) {
       fetchImpl,
       bot.token,
       "sendMessage",
-      { chat_id: chat.id, text: piece, reply_markup: followKeys, reply_parameters: { message_id: job.ask, allow_sending_without_reply: true }, disable_web_page_preview: true },
+      { chat_id: chat.id, text: piece, reply_parameters: { message_id: job.ask, allow_sending_without_reply: true }, disable_web_page_preview: true },
       job.kind === "run", // what a command printed has its own lines
     );
     sent = sent && Boolean(answer.ok);
@@ -1844,7 +1840,7 @@ async function dropStale(env, fetchImpl, now) {
     if (marks[at] || job.told || !bot || !chat) continue;
     const short = words(part(part(index)[job.pc]).short, 16) || "a computer";
     const line = job.state === "asked" ? `Not started: nobody pressed Run within 30 minutes.\n${quoted(job.text)}` : `${short} did not fetch this within 30 minutes (asleep, off, or Cairn closed), so it was dropped.\n${quoted(job.text)}`;
-    await telegram(fetchImpl, bot.token, "sendMessage", { chat_id: chat.id, text: line, reply_markup: followKeys, reply_parameters: { message_id: job.ask, allow_sending_without_reply: true } });
+    await telegram(fetchImpl, bot.token, "sendMessage", { chat_id: chat.id, text: line, reply_parameters: { message_id: job.ask, allow_sending_without_reply: true } });
     told += 1;
   }
   await save(env, "jobs", jobs.filter((job) => job && now - job.at < JOB_MS));

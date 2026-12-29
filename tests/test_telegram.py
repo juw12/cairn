@@ -1300,8 +1300,8 @@ class WorkerTest(unittest.TestCase):
         self.assertIn("/status · every computer at a glance\n/today · the day\n", help_["sent"][0]["body"]["text"])  # a command a line
         self.assertEqual(labels(help_["sent"][0]["body"]["reply_markup"]), [["Status", "Live", "Tasks", "Handoffs"], ["Run a command", "Turn alerts off"]])
         self.assertIn("cairn telegram allow ask do", help_["sent"][0]["body"]["text"])
-        self.assertIn("Get 2 ideas: advice only", help_["sent"][0]["body"]["text"])
-        self.assertIn("Draft or check: tap Run", help_["sent"][0]["body"]["text"])
+        self.assertNotIn("Get 2 ideas", help_["sent"][0]["body"]["text"])
+        self.assertNotIn("Draft or check", help_["sent"][0]["body"]["text"])
         self.assertLess(len(help_["sent"][0]["body"]["text"]), 1200)
         self.assertIn("/help lists what I take", other["sent"][0]["body"]["text"])
         # every command of the menu is one the bot takes, and the help names each: the two cannot drift apart
