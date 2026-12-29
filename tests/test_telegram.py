@@ -612,6 +612,19 @@ class JobsTest(unittest.TestCase):
 class TalkTest(unittest.TestCase):
     """What a program on this computer says and asks in the chat."""
 
+    def test_photo_checks_the_file_and_the_links_first(self):
+        worker = FakeWorker({"/photo": (200, {"ok": True})})
+        jpeg = b"\xff\xd8\xff" + b"0" * 20
+        self.assertEqual(telegram.photo(jpeg, " Lunch ", ["Map | https://maps.example/a"], call=worker), "Lunch")
+        method, path, body = worker.calls[0]
+        self.assertEqual((method, path, body["caption"], body["links"]), ("POST", "/photo", "Lunch", [{"text": "Map", "url": "https://maps.example/a"}]))
+        self.assertTrue(body["photo"].startswith("/9j/"))
+        for picture, words, links in ((b"GIF89a", "x", []), (jpeg, " ", []), (jpeg, "x", ["Map"]), (jpeg, "x", ["Map | http://maps.example"]),
+                                      (jpeg + b"0" * telegram.PHOTO_BYTES, "x", []), (jpeg, "x", ["Map | https://maps.example"] * 9)):
+            with self.assertRaises(telegram.TelegramError):
+                telegram.photo(picture, words, links, call=worker)
+        self.assertEqual(len(worker.calls), 1)
+
     def test_what_is_said_goes_to_the_worker_without_anything_that_looks_like_a_key(self):
         worker = FakeWorker({"/say": (200, {"ok": True})})
         sent = telegram.say("  Parked: rotate the token " + TOKEN + "  ", call=worker)
@@ -1644,6 +1657,25 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(sum(len(result["sent"]) for result in (empty, long, wrong, nobody)), 0)
         unpaired = self.run_steps([SETUP, ASUS, say("hello", AUTH)])["results"][-1]
         self.assertEqual((unpaired["status"], unpaired["sent"]), (409, []))
+
+    def test_a_picture_with_words_and_map_links(self):
+        png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+KDvYAAAAAElFTkSuQmCC'
+        body = {'photo': png, 'caption': 'Lunch', 'links': [{'text': 'Map', 'url': 'https://maps.example/a?q=1&r=2'}]}
+        send = {'method': 'POST', 'path': '/photo', 'headers': MAC_AUTH, 'now': LATER, 'body': body}
+        bad = [dict(send, body={**body, **change}) for change in (
+            {'photo': 'R0lGODlh'}, {'caption': ' '}, {'caption': 'x' * 1001}, {'links': 'Map'},
+            {'links': [{'text': 'Map', 'url': 'http://maps.example'}]}, {'links': [{'text': '', 'url': 'https://maps.example'}]}, {'links': body['links'] * 9})]
+        steps = [*TWO, send, dict(send, body={'photo': png, 'caption': 'No link'}), dict(send, refuse='sendPhoto'), dict(send, headers={}), *bad]
+        good, plain, refused, stranger, *wrong = self.run_steps(steps)['results'][len(TWO):]
+        self.assertEqual([step['status'] for step in (good, plain, refused, stranger)], [200, 200, 502, 403])
+        self.assertEqual([(step['status'], step['sent']) for step in wrong], [(400, [])] * len(bad))
+        self.assertEqual([call['method'] for call in good['sent']], ['sendPhoto'])
+        shown = good['sent'][0]['body']
+        self.assertEqual((shown['chat_id'], shown['caption'], shown['photo']['type']), (42, 'Lunch', 'image/png'))
+        self.assertEqual(shown['reply_markup'], {'inline_keyboard': [[{'text': 'Map', 'url': 'https://maps.example/a?q=1&r=2'}]]})
+        self.assertNotIn('reply_markup', plain['sent'][0]['body'])
+        unpaired = self.run_steps([SETUP, ASUS, dict(send, headers=AUTH)])['results'][-1]
+        self.assertEqual((unpaired['status'], unpaired['sent']), (409, []))
 
     def test_daily_pilot_album(self):
         png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+KDvYAAAAAElFTkSuQmCC'

@@ -18,6 +18,7 @@
 //   GET  /jobs      (key, or a computer's own key)  ?machine=          what the chat asked this computer to do
 //   POST /jobs/taken, /jobs/done  (the same)        {id, ok, text}     it started on one; its answer, for the chat
 //   POST /say       (the same)                      {text, quiet}      say one thing in the chat; quiet words of a day share one message
+//   POST /photo     (the same)                      {photo, caption, links}  one picture with words under it, and buttons that open a page (a map)
 //   POST /pilot-album (the same)                    {caption, photos}  three PNGs to the paired chat, once per WIB day
 //   POST /ask       (the same)                      {id, text, choices}  ask the chat a question, a button for each choice
 //   GET  /asks      (the same)                                         the open questions, and the button pressed on each
@@ -2008,6 +2009,31 @@ async function pilotAlbum(request, env, fetchImpl, now) {
   return json({ ok: true, count: 3 });
 }
 
+// One picture with words under it. A link is a button that opens an https page (a place on the map); it is
+// never a choice, so nothing waits for an answer.
+async function photoIt(request, env, fetchImpl, now) {
+  const invalid = () => json({ error: "bad_photo" }, 400);
+  if (Number(request.headers.get("content-length")) > 2000000) return invalid();
+  const input = part(await request.json().catch(() => ({})));
+  const caption = typeof input.caption === "string" ? input.caption.trim() : "";
+  const links = input.links === undefined ? [] : input.links;
+  const picture = typeof input.photo === "string" ? input.photo : "";
+  const kind = picture.startsWith("iVBORw0KGgo") ? "png" : picture.startsWith("/9j/") ? "jpeg" : "";
+  if (!kind || picture.length > 1900000 || !caption || caption.length > CAPTION || !Array.isArray(links) || links.length > 8) return invalid();
+  const good = (link) => link && typeof link.text === "string" && link.text.trim() && link.text.length <= 40 && typeof link.url === "string" && link.url.length <= 400 && /^https:\/\/[^\s]+$/.test(link.url);
+  if (!links.every(good)) return invalid();
+  let bytes;
+  try { bytes = bytesOf(picture); } catch { return invalid(); }
+  const to = await paired(env);
+  if (!to) return json({ error: "not_paired" }, 409);
+  if (!(await mayTalk(env, now))) return json({ error: "too_many_today" }, 429);
+  const sent = await telegramForm(fetchImpl, to.bot.token, "sendPhoto", {
+    chat_id: String(to.chat.id), caption,
+    reply_markup: links.length ? { inline_keyboard: links.map(({ text, url }) => [{ text: text.trim(), url }]) } : undefined,
+  }, { field: "photo", name: `photo.${kind}`, type: `image/${kind}`, bytes });
+  return sent.ok ? json({ ok: true }) : json({ error: "telegram_refused" }, 502);
+}
+
 async function sayIt(request, env, fetchImpl, now) {
   const input = await request.json().catch(() => ({}));
   const text = typeof input.text === "string" ? input.text.trim() : "";
@@ -2411,6 +2437,7 @@ export async function handle(request, env, fetchImpl = fetch, now = Date.now(), 
   if (route === "POST /jobs/taken") return jobMove(request, env, who, fetchImpl, now, false);
   if (route === "POST /jobs/done") return jobMove(request, env, who, fetchImpl, now, true);
   if (route === "POST /say") return sayIt(request, env, fetchImpl, now);
+  if (route === "POST /photo") return photoIt(request, env, fetchImpl, now);
   if (route === "POST /pilot-album") return pilotAlbum(request, env, fetchImpl, now);
   if (route === "POST /ask") return askIt(request, env, who, fetchImpl, now);
   if (route === "GET /asks") return asksFor(env, now);

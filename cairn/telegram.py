@@ -60,6 +60,7 @@ and gives the Worker only that key's SHA-256, so the first computer's key never 
 
 from __future__ import annotations
 
+import base64
 import copy
 import datetime as dt
 import hashlib
@@ -1118,6 +1119,32 @@ def say(text: str, quiet: bool = False, call=None) -> str:
     if not words:
         raise TelegramError("Nothing to say.")
     _talk("POST", "/say", {"text": words, "quiet": bool(quiet)}, call)
+    return words
+
+
+PHOTO_CHARS = 1000  # Telegram allows 1024 under a picture
+PHOTO_BYTES = 1_400_000
+
+
+def photo(picture: bytes, caption: str, links: list[str] | None = None, call=None) -> str:
+    """Send one PNG or JPEG with words under it. A link is "Name | https://...": a button that opens the page.
+    -> the words as they were sent."""
+    words = _cut(hidden(str(caption or "").strip()), PHOTO_CHARS)
+    if not words:
+        raise TelegramError("A picture needs words under it.")
+    if not picture.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
+        raise TelegramError("The picture has to be a PNG or a JPEG.")
+    if len(picture) > PHOTO_BYTES:
+        raise TelegramError(f"The picture is too big: {PHOTO_BYTES // 1000} kB at most.")
+    buttons = []
+    for link in links or []:
+        name, _, url = str(link).partition(" | ")
+        if not name.strip() or _units(name.strip()) > 40 or not re.match(r"https://\S+$", url.strip()):
+            raise TelegramError(f"A link is \"Name | https://...\", the name up to 40 characters: \"{link}\"")
+        buttons.append({"text": hidden(name.strip()), "url": url.strip()})
+    if len(buttons) > 8:
+        raise TelegramError("A picture has at most 8 links.")
+    _talk("POST", "/photo", {"photo": base64.b64encode(picture).decode("ascii"), "caption": words, "links": buttons}, call)
     return words
 
 
