@@ -1060,6 +1060,14 @@ def cmd_telegram(brain: Brain, args) -> int:
             if not found:
                 print("No picture was sent to the bot in the last 14 days.", file=sys.stderr)
             return 0
+        if action == "video":
+            film = Path(args.token or "")
+            if not args.token or not film.is_file():
+                print('No such video. cairn telegram video FILE.mp4 "words under it" --size 1080x1920 --seconds 62', file=sys.stderr)
+                return 2
+            telegram.video(film.read_bytes(), " ".join(args.rest), size=args.size, seconds=args.seconds)
+            print("Sent to your Telegram chat.")
+            return 0
         if action == "ask":
             asked = telegram.ask(" ".join([args.token or "", *args.rest]), args.choice or [], id=args.id, idk=not args.no_idk)
             print(asked["id"])
@@ -1261,11 +1269,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     telegram_parser.add_argument("telegram_action", nargs="?", default="status",
                                  choices=["setup", "join", "add", "remove", "show", "push", "send", "profile", "allow", "action", "work",
-                                          "say", "photo", "photos", "ask", "answer", "answers", "told", "status", "off"])
+                                          "say", "photo", "photos", "video", "ask", "answer", "answers", "told", "status", "off"])
     telegram_parser.add_argument("token", nargs="?", help="setup: the bot token @BotFather gave you; add, remove: the computer's name; "
                                                            "allow: ask, do or none; action: add, remove or nothing to list")
     telegram_parser.add_argument("rest", nargs="*", help="allow: more of ask, do; action add NAME -- COMMAND ...")
     telegram_parser.add_argument("--worker", default="", help="setup, join: the Worker's address, https://cairn-telegram.<you>.workers.dev")
+    telegram_parser.add_argument("--size", default="", help="video: its width and height, 1080x1920")
+    telegram_parser.add_argument("--seconds", type=int, default=0, help="video: how long it is")
     telegram_parser.add_argument("--key", default="", help="setup: the CAIRN_KEY secret the Worker was deployed with")
     telegram_parser.add_argument("--hour", type=int, default=None, help="setup: hour of the daily report, 0-23 (default 21)")
     telegram_parser.add_argument("--choice", action="append", help="ask: the word on a button (up to 28 characters), once for each button. "
