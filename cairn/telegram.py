@@ -1210,6 +1210,25 @@ def video(film: bytes, caption: str, size: str = "", seconds: int = 0, call=None
     return words
 
 
+FILE_BYTES = 5_000_000
+
+
+def file(content: bytes, name: str, caption: str, call=None) -> str:
+    """Send one file (a workbook, a PDF) under its own name, with words under it. -> the words as they were sent."""
+    words = _cut(hidden(str(caption or "").strip()), PHOTO_CHARS)
+    if not words:
+        raise TelegramError("A file needs words under it.")
+    if not content:
+        raise TelegramError("The file is empty.")
+    if len(content) > FILE_BYTES:
+        raise TelegramError(f"The file is too big: {FILE_BYTES // 1_000_000} MB at most.")
+    if not re.match(r'[^\x00-\x1f\x7f/\\"]{1,120}$', name):
+        raise TelegramError("The file's name cannot be used in the chat.")
+    body = {"file": base64.b64encode(content).decode("ascii"), "name": name, "caption": words}
+    _talk("POST", "/file", body, call or (lambda method, where, asked: _call(method, where, asked, timeout=120)))
+    return words
+
+
 def is_question(text: str) -> bool:
     """Words that end on a question mark: they are asked with buttons, not said."""
     return bool(QUESTION_END.search(str(text or "").strip()))

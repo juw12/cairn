@@ -645,6 +645,16 @@ class TalkTest(unittest.TestCase):
             with self.assertRaisesRegex(telegram.TelegramError, "telegram_refused"):
                 telegram.save_photos(into / "b", call=worker, fetch=lambda *asked: (502, b'{"error": "telegram_refused"}'))
 
+    def test_file_keeps_its_name_and_is_checked_first(self):
+        worker = FakeWorker({"/file": (200, {"ok": True})})
+        self.assertEqual(telegram.file(b"PK\x03\x04book", "Tracker 1.xlsx", " Recap ", call=worker), "Recap")
+        self.assertEqual(worker.calls, [("POST", "/file", {"file": "UEsDBGJvb2s=", "name": "Tracker 1.xlsx", "caption": "Recap"})])
+        for content, name, words in ((b"", "a.pdf", "x"), (b"a", "a.pdf", " "), (b"a", "../a.pdf", "x"), (b"a", "a\n.pdf", "x"),
+                                     (b"0" * (telegram.FILE_BYTES + 1), "a.pdf", "x")):
+            with self.assertRaises(telegram.TelegramError):
+                telegram.file(content, name, words, call=worker)
+        self.assertEqual(len(worker.calls), 1)
+
     def test_video_goes_as_the_file_itself(self):
         calls = []
 
@@ -1468,6 +1478,22 @@ class WorkerTest(unittest.TestCase):
         # ids are random: the same steps are run once more with a fixed one
         fixed = self.run_steps([*steps, {"fix": found}, *then(found)])
         return fixed["results"][len(steps) + 1:]
+
+    def test_a_file_goes_to_the_paired_chat_only_and_keeps_its_name(self):
+        send = {"method": "POST", "path": "/file", "headers": MAC_AUTH, "now": LATER,
+                "body": {"file": "UEsDBGJvb2s=", "name": "Tracker 1.xlsx", "caption": "Recap", "chat_id": 666}}
+        wrong = lambda **more: {**send, "body": {**send["body"], **more}}  # noqa: E731
+        out = self.run_steps([*ABLE, send, {**send, "headers": {}}, wrong(name="../x"), wrong(caption=" "), wrong(file="%%%"),
+                              {**send, "refuse": "sendDocument"}])
+        good, nobody, name, words, content, refused = out["results"][len(ABLE):]
+        self.assertEqual((good["status"], [call["method"] for call in good["sent"]]), (200, ["sendDocument"]))
+        body = good["sent"][0]["body"]
+        self.assertEqual((body["chat_id"], body["caption"]), (42, "Recap"))
+        self.assertEqual((body["document"]["file"], body["document"]["size"], body["document"]["head"]), ("Tracker 1.xlsx", 8, [80, 75, 3, 4]))
+        self.assertEqual((nobody["status"], nobody["sent"]), (403, []))
+        for bad in (name, words, content):
+            self.assertEqual((bad["status"], bad["sent"]), (400, []))
+        self.assertEqual(refused["status"], 502)
 
     def test_a_picture_sent_to_the_bot_is_kept_for_the_computers(self):
         def sent_in(chat, message_id, **content):
