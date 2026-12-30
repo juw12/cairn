@@ -19,6 +19,8 @@
 //   POST /jobs/taken, /jobs/done  (the same)        {id, ok, text}     it started on one; its answer, for the chat
 //   POST /say       (the same)                      {text, quiet}      say one thing in the chat; quiet words of a day share one message
 //   POST /photo     (the same)                      {photo, caption, links}  one picture with words under it, and buttons that open a page (a map)
+//   GET  /photos    (the same)                                         the pictures the owner sent the bot, newest first
+//   GET  /photos/file (the same)                    ?id=              one of them, the file itself
 //   POST /pilot-album (the same)                    {caption, photos}  three PNGs to the paired chat, once per WIB day
 //   POST /ask       (the same)                      {id, text, choices}  ask the chat a question, a button for each choice
 //   GET  /asks      (the same)                                         the open questions, and the button pressed on each
@@ -74,6 +76,9 @@ const MAX_TYPED = 500; // characters of an answer that was typed, not pressed
 const TYPING_MS = 30 * 60 * 1000; // after "Type my answer", the next message is the answer for this long
 const ASK_MS = 7 * DAY_MS; // a question nobody answered, or whose answer nobody read, is forgotten after this
 const ASK_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const PHOTO_SECONDS = 14 * 24 * 60 * 60; // a picture sent to the bot is offered to the computers this long
+const MAX_PHOTOS = 20; // and at most this many of them, the newest
+const FILE_BYTES = 20000000; // the biggest file Telegram gives a bot
 const UPDATES = ["message", "callback_query"];
 
 // What the bot says about itself. A higher version is written to Telegram once, by the hourly run.
@@ -149,6 +154,7 @@ const HELP =
   "· To pick the computer, begin with its name: <code>mac what is still open</code>\n" +
   "· An order: write it (<code>pull the repos</code>) and it is offered with a Run button. /do ... says it is one.\n" +
   "· /run starts a command you listed on a computer.\n" +
+  "· A picture: send it here and your computers can fetch it for 14 days.\n" +
   "· A computer takes these only once <code>cairn telegram allow ask do</code> was run on it.\n" +
   "\n" +
   "<b>Alerts</b>\n" +
@@ -1452,7 +1458,8 @@ async function off(env, fetchImpl) {
   if (bot) await telegram(fetchImpl, bot.token, "deleteWebhook", {});
   const computers = part(await load(env, "computers"));
   const names = ["bot", "pair", "chat", "status", "sent", "computers", "waiting", "asked", "profile", "jobs", "alerted", "notes", ...Object.keys(computers).map((id) => "pc:" + id)];
-  await Promise.all(names.map((key) => env.STORE.delete(key)));
+  const photos = await env.STORE.list({ prefix: "photo:" });
+  await Promise.all([...names, ...photos.keys.map((key) => key.name)].map((key) => env.STORE.delete(key)));
   return json({ off: true });
 }
 
@@ -2030,6 +2037,51 @@ async function photoIt(request, env, fetchImpl, now) {
   return sent.ok ? json({ ok: true }) : json({ error: "telegram_refused" }, 502);
 }
 
+// ---------------------------------------------------------------- pictures the owner sends the bot
+//
+// The file stays with Telegram; only its id is kept here, a key for each picture, so the pictures of one
+// album, which arrive at the same moment, cannot undo each other. A computer fetches the file through
+// this Worker, because the address Telegram gives for it has the bot's token in it.
+
+// The picture in a message: the largest size of a photo, or an image that was sent as a file.
+function pictureIn(message) {
+  if (!message) return null;
+  if (Array.isArray(message.photo) && message.photo.length) {
+    const large = message.photo[message.photo.length - 1];
+    return { file: large.file_id, type: "image/jpeg", width: count(large.width), height: count(large.height), bytes: count(large.file_size) };
+  }
+  const file = part(message.document);
+  if (!/^image\/[a-z0-9.+-]{1,40}$/i.test(String(file.mime_type || ""))) return null;
+  return { file: file.file_id, type: file.mime_type, width: 0, height: 0, bytes: count(file.file_size) };
+}
+
+async function keepPicture(env, fetchImpl, now, bot, message, found) {
+  const say = (text) =>
+    telegram(fetchImpl, bot.token, "sendMessage", { chat_id: message.chat.id, text, disable_notification: true, reply_parameters: { message_id: message.message_id, allow_sending_without_reply: true } });
+  if (found.bytes > FILE_BYTES) return say("That picture is over 20 MB, more than Telegram gives a bot. Send it as a photo, not as a file.");
+  const kept = { id: message.message_id, at: now, caption: String(message.caption || "").trim().slice(0, CAPTION), ...found };
+  await env.STORE.put("photo:" + kept.id, JSON.stringify(kept), { expirationTtl: PHOTO_SECONDS });
+  return say("Got the picture. Your computers can fetch it for 14 days.");
+}
+
+async function photosFor(env) {
+  const listed = await env.STORE.list({ prefix: "photo:" });
+  const newest = listed.keys.map((key) => Number(key.name.slice(6))).sort((left, right) => right - left).slice(0, MAX_PHOTOS);
+  const held = (await Promise.all(newest.map((id) => load(env, "photo:" + id)))).filter(Boolean);
+  return json({ photos: held.map(({ file, ...shown }) => shown) });
+}
+
+async function photoFile(request, env, fetchImpl) {
+  const id = new URL(request.url).searchParams.get("id") || "";
+  const [bot, kept] = await Promise.all([load(env, "bot"), /^\d{1,12}$/.test(id) ? load(env, "photo:" + id) : null]);
+  if (!bot || !kept) return json({ error: "no_such_photo" }, 404);
+  const found = await telegram(fetchImpl, bot.token, "getFile", { file_id: kept.file });
+  if (!found.ok || !found.result.file_path) return json({ error: "telegram_refused" }, 502);
+  const file = await fetchImpl(`${TELEGRAM}/file/bot${bot.token}/${found.result.file_path}`, { method: "GET" });
+  if (!file.ok) return json({ error: "telegram_refused" }, 502);
+  return new Response(file.body, { headers: { "Content-Type": kept.type, "Cache-Control": "no-store" } });
+}
+
 async function sayIt(request, env, fetchImpl, now) {
   const input = await request.json().catch(() => ({}));
   const text = typeof input.text === "string" ? input.text.trim() : "";
@@ -2195,7 +2247,14 @@ async function hook(request, env, fetchImpl, now) {
   const message = update && update.message;
   const from = message && message.chat ? message.chat.id : null;
   const text = message && typeof message.text === "string" ? message.text.trim() : "";
-  if (from === null || !text) return json({ ok: true });
+  if (from === null) return json({ ok: true });
+  const sentPicture = pictureIn(message);
+  if (sentPicture) {
+    const to = await paired(env);
+    if (to && to.chat.id === from) await keepPicture(env, fetchImpl, now, bot, message, sentPicture);
+    return json({ ok: true });
+  }
+  if (!text) return json({ ok: true });
   const say = (reply, extra = {}) =>
     telegram(fetchImpl, bot.token, "sendMessage", { chat_id: from, text: reply, disable_web_page_preview: true, ...extra });
   const chat = await load(env, "chat");
@@ -2434,6 +2493,8 @@ export async function handle(request, env, fetchImpl = fetch, now = Date.now(), 
   if (route === "POST /jobs/done") return jobMove(request, env, who, fetchImpl, now, true);
   if (route === "POST /say") return sayIt(request, env, fetchImpl, now);
   if (route === "POST /photo") return photoIt(request, env, fetchImpl, now);
+  if (route === "GET /photos") return photosFor(env);
+  if (route === "GET /photos/file") return photoFile(request, env, fetchImpl);
   if (route === "POST /pilot-album") return pilotAlbum(request, env, fetchImpl, now);
   if (route === "POST /ask") return askIt(request, env, who, fetchImpl, now);
   if (route === "GET /asks") return asksFor(env, now);

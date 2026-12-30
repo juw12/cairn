@@ -23,6 +23,8 @@ quiet once it stopped reporting.
     cairn telegram action add NAME -- COMMAND ...   a command the chat may start here with /run
     cairn telegram action remove NAME   take it off the list;  cairn telegram action  lists them
     cairn telegram say "..."            say one thing in the chat: what was decided, what was finished
+    cairn telegram photos               the pictures you sent the bot (kept 14 days), newest first
+    cairn telegram photos --save DIR    the same, and put them in a folder (--id N: only that one)
     cairn telegram ask "..." --choice Yes --choice No   ask in the chat, a button for each choice
     cairn telegram ask "..." --choice "Send it | the mail goes today" --choice "Not yet | the draft stays"
                                         the same, and under the question what each button does
@@ -700,6 +702,11 @@ def _routes() -> list:
 
 
 def _call(method: str, path: str, body: dict | None = None, timeout: float = 20) -> tuple[int, dict]:
+    status, raw = _fetch(method, path, body, timeout)
+    return status, _json(raw)
+
+
+def _fetch(method: str, path: str, body: dict | None = None, timeout: float = 20) -> tuple[int, bytes]:
     config = load_config()
     if not config:
         raise TelegramError("No Worker is set up yet: see `cairn telegram --help`.")
@@ -715,9 +722,9 @@ def _call(method: str, path: str, body: dict | None = None, timeout: float = 20)
     for opener in _routes():
         try:
             with opener.open(request, timeout=timeout) as response:
-                return response.status, _json(response.read())
+                return response.status, response.read()
         except urllib.error.HTTPError as error:
-            return error.code, _json(error.read())
+            return error.code, error.read()
         except OSError as error:  # this route is down: try the next
             last_error = error
     raise TelegramError(f"Couldn't reach the Worker at {config['worker']}: {last_error}")
@@ -1146,6 +1153,36 @@ def photo(picture: bytes, caption: str, links: list[str] | None = None, call=Non
         raise TelegramError("A picture has at most 8 links.")
     _talk("POST", "/photo", {"photo": base64.b64encode(picture).decode("ascii"), "caption": words, "links": buttons}, call)
     return words
+
+
+PICTURE_KINDS = {b"\x89PNG": ".png", b"\xff\xd8\xff": ".jpg", b"RIFF": ".webp", b"GIF8": ".gif"}
+
+
+def photos(call=None) -> list[dict]:
+    """The pictures the owner sent the bot, newest first: {"id", "at" (ms), "caption", "width", "height", "bytes"}."""
+    return list(_talk("GET", "/photos", None, call).get("photos") or [])
+
+
+def save_photos(folder: Path, id: str = "", call=None, fetch=None) -> list[Path]:
+    """Put those pictures in a folder, or only the one named. One that is there already is not fetched again."""
+    wanted = [entry for entry in photos(call) if not id or str(entry["id"]) == str(id)]
+    if id and not wanted:
+        raise TelegramError(f"No picture {id} is held: cairn telegram photos lists them.")
+    folder.mkdir(parents=True, exist_ok=True)
+    saved = []
+    for entry in wanted:
+        name = f"telegram-{int(entry['id'])}"
+        there = [folder / (name + kind) for kind in (*PICTURE_KINDS.values(), ".img") if (folder / (name + kind)).is_file()]
+        if there:
+            saved.append(there[0])
+            continue
+        status, raw = (fetch or _fetch)("GET", f"/photos/file?id={int(entry['id'])}", None, 120)
+        if status != 200:
+            raise TelegramError(f"Picture {entry['id']} could not be fetched: {_json(raw).get('error') or status}")
+        kind = next((kind for head, kind in PICTURE_KINDS.items() if raw.startswith(head)), ".img")
+        (folder / (name + kind)).write_bytes(raw)
+        saved.append(folder / (name + kind))
+    return saved
 
 
 def is_question(text: str) -> bool:
