@@ -625,6 +625,21 @@ class TalkTest(unittest.TestCase):
                 telegram.photo(picture, words, links, call=worker)
         self.assertEqual(len(worker.calls), 1)
 
+    def test_video_goes_as_the_file_itself(self):
+        calls = []
+
+        def worker(method, path, body):
+            calls.append((method, path, body))
+            return 200, {"ok": True}
+
+        film = b"\0\0\0\x20ftypisom" + b"0" * 20
+        self.assertEqual(telegram.video(film, " My 2026 ", size="1080x1920", seconds=62, call=worker), "My 2026")
+        self.assertEqual(calls, [("POST", "/video?caption=My+2026&width=1080&height=1920&duration=62", film)])
+        for bad, words, size in ((b"\xff\xd8\xff" + b"0" * 20, "x", ""), (film, " ", ""), (film, "x", "big"), (film + b"0" * telegram.VIDEO_BYTES, "x", "")):
+            with self.assertRaises(telegram.TelegramError):
+                telegram.video(bad, words, size=size, call=worker)
+        self.assertEqual(len(calls), 1)
+
     def test_what_is_said_goes_to_the_worker_without_anything_that_looks_like_a_key(self):
         worker = FakeWorker({"/say": (200, {"ok": True})})
         sent = telegram.say("  Parked: rotate the token " + TOKEN + "  ", call=worker)
@@ -785,7 +800,7 @@ async ([source, steps, key]) => {
     const request = new Request("https://cairn-telegram.example.workers.dev" + step.path, {
       method: step.method,
       headers: step.headers || {},
-      body: step.body === undefined ? undefined : JSON.stringify(step.body),
+      body: step.raw !== undefined ? new TextEncoder().encode(step.raw) : step.body === undefined ? undefined : JSON.stringify(step.body),
     });
     const response = await mod.handle(request, step.unset ? {} : env, fakeFetch, step.now);
     if ((response.headers.get("Content-Type") || "").startsWith("image/png")) {
@@ -1674,6 +1689,22 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual((shown['chat_id'], shown['caption'], shown['photo']['type']), (42, 'Lunch', 'image/png'))
         self.assertEqual(shown['reply_markup'], {'inline_keyboard': [[{'text': 'Map', 'url': 'https://maps.example/a?q=1&r=2'}]]})
         self.assertNotIn('reply_markup', plain['sent'][0]['body'])
+        unpaired = self.run_steps([SETUP, ASUS, dict(send, headers=AUTH)])['results'][-1]
+        self.assertEqual((unpaired['status'], unpaired['sent']), (409, []))
+
+    def test_a_video_goes_on_as_it_came(self):
+        film = "0000ftypisom" + "0" * 40
+        send = {'method': 'POST', 'path': '/video?caption=My+2026&width=1080&height=1920&duration=62', 'headers': MAC_AUTH, 'now': LATER, 'raw': film}
+        bad = [dict(send, raw='not a film at all'), dict(send, path='/video?caption=+'), dict(send, path='/video?caption=' + 'x' * 1001)]
+        steps = [*TWO, send, dict(send, path='/video?caption=Short&width=big'), dict(send, refuse='sendVideo'), dict(send, headers={}), *bad]
+        good, plain, refused, stranger, *wrong = self.run_steps(steps)['results'][len(TWO):]
+        self.assertEqual([step['status'] for step in (good, plain, refused, stranger)], [200, 200, 502, 403])
+        self.assertEqual([(step['status'], step['sent']) for step in wrong], [(400, [])] * len(bad))
+        self.assertEqual([call['method'] for call in good['sent']], ['sendVideo'])
+        shown = good['sent'][0]['body']
+        self.assertEqual((shown['chat_id'], shown['caption'], shown['width'], shown['height'], shown['duration']), (42, 'My 2026', 1080, 1920, 62))
+        self.assertEqual((shown['video']['type'], shown['video']['size']), ('video/mp4', len(film)))
+        self.assertNotIn('width', plain['sent'][0]['body'])
         unpaired = self.run_steps([SETUP, ASUS, dict(send, headers=AUTH)])['results'][-1]
         self.assertEqual((unpaired['status'], unpaired['sent']), (409, []))
 
