@@ -1048,6 +1048,14 @@ def cmd_telegram(brain: Brain, args) -> int:
             telegram.photo(picture.read_bytes(), " ".join(args.rest), args.link or [])
             print("Sent to your Telegram chat.")
             return 0
+        if action == "file":
+            sent = Path(args.token or "")
+            if not args.token or not sent.is_file():
+                print('No such file. cairn telegram file FILE "words under it"', file=sys.stderr)
+                return 2
+            telegram.file(sent.read_bytes(), sent.name, " ".join(args.rest))
+            print("Sent to your Telegram chat.")
+            return 0
         if action == "photos":
             if args.save:
                 for path in telegram.save_photos(Path(args.save).expanduser(), id=args.id):
@@ -1264,12 +1272,12 @@ def build_parser() -> argparse.ArgumentParser:
         "telegram",
         help="a Telegram bot that reports Cairn's status from every computer, once a day and on /status",
         description="setup <bot token> | join --worker URL | add NAME | remove NAME | show | push | send | profile | allow ask do | "
-                    "action add NAME -- COMMAND | say \"...\" | photo FILE \"...\" --link \"Name | https://...\" | photos --save DIR | ask \"...\" --choice A --choice B | answer ID | answers | told ID \"...\" | status | off. "
+                    "action add NAME -- COMMAND | say \"...\" | photo FILE \"...\" --link \"Name | https://...\" | photos --save DIR | file FILE \"...\" | ask \"...\" --choice A --choice B | answer ID | answers | told ID \"...\" | status | off. "
                     "The bot runs on worker/cairn-telegram.js.",
     )
     telegram_parser.add_argument("telegram_action", nargs="?", default="status",
                                  choices=["setup", "join", "add", "remove", "show", "push", "send", "profile", "allow", "action", "work",
-                                          "say", "photo", "photos", "video", "ask", "answer", "answers", "told", "status", "off"])
+                                          "say", "photo", "photos", "file", "video", "ask", "answer", "answers", "told", "status", "off"])
     telegram_parser.add_argument("token", nargs="?", help="setup: the bot token @BotFather gave you; add, remove: the computer's name; "
                                                            "allow: ask, do or none; action: add, remove or nothing to list")
     telegram_parser.add_argument("rest", nargs="*", help="allow: more of ask, do; action add NAME -- COMMAND ...")

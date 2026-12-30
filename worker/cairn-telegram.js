@@ -21,6 +21,7 @@
 //   POST /photo     (the same)                      {photo, caption, links}  one picture with words under it, and buttons that open a page (a map)
 //   GET  /photos    (the same)                                         the pictures the owner sent the bot, newest first
 //   GET  /photos/file (the same)                    ?id=              one of them, the file itself
+//   POST /file      (the same)                      {file: base64, name, caption}  one file, under its own name
 //   POST /video     (the same)                      the MP4 itself; ?caption&width&height&duration  one video, playable in the chat
 //   POST /pilot-album (the same)                    {caption, photos}  three PNGs to the paired chat, once per WIB day
 //   POST /ask       (the same)                      {id, text, choices}  ask the chat a question, a button for each choice
@@ -2104,6 +2105,27 @@ async function videoIt(request, env, fetchImpl, now) {
   return sent.ok ? json({ ok: true, message: sent.result?.message_id }) : json({ error: "telegram_refused" }, 502);
 }
 
+// One file (a workbook, a PDF) with words under it, kept under its own name. It comes as JSON like a picture,
+// so the words and the name are in no address and no log of addresses.
+const FILE_NAME_RE = /^[^\u0000-\u001f\u007f/\\"]{1,120}$/;
+async function fileIt(request, env, fetchImpl, now) {
+  const invalid = () => json({ error: "bad_file" }, 400);
+  if (Number(request.headers.get("content-length")) > 7000000) return invalid();
+  const input = part(await request.json().catch(() => ({})));
+  const caption = typeof input.caption === "string" ? input.caption.trim() : "";
+  const name = typeof input.name === "string" ? input.name : "";
+  if (!caption || caption.length > CAPTION || !FILE_NAME_RE.test(name) || typeof input.file !== "string" || !input.file || input.file.length > 6900000) return invalid();
+  let bytes;
+  try { bytes = bytesOf(input.file); } catch { return invalid(); }
+  const to = await paired(env);
+  if (!to) return json({ error: "not_paired" }, 409);
+  if (!(await mayTalk(env, now))) return json({ error: "too_many_today" }, 429);
+  const sent = await telegramForm(fetchImpl, to.bot.token, "sendDocument", {
+    chat_id: String(to.chat.id), caption,
+  }, { field: "document", name, type: "application/octet-stream", bytes });
+  return sent.ok ? json({ ok: true, message: sent.result?.message_id }) : json({ error: "telegram_refused" }, 502);
+}
+
 async function sayIt(request, env, fetchImpl, now) {
   const input = await request.json().catch(() => ({}));
   const text = typeof input.text === "string" ? input.text.trim() : "";
@@ -2515,6 +2537,7 @@ export async function handle(request, env, fetchImpl = fetch, now = Date.now(), 
   if (route === "POST /jobs/done") return jobMove(request, env, who, fetchImpl, now, true);
   if (route === "POST /say") return sayIt(request, env, fetchImpl, now);
   if (route === "POST /photo") return photoIt(request, env, fetchImpl, now);
+  if (route === "POST /file") return fileIt(request, env, fetchImpl, now);
   if (route === "GET /photos") return photosFor(env);
   if (route === "GET /photos/file") return photoFile(request, env, fetchImpl);
   if (route === "POST /video") return videoIt(request, env, fetchImpl, now);
