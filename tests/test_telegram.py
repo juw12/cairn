@@ -625,6 +625,26 @@ class TalkTest(unittest.TestCase):
                 telegram.photo(picture, words, links, call=worker)
         self.assertEqual(len(worker.calls), 1)
 
+    def test_the_pictures_sent_to_the_bot_are_listed_and_saved_once(self):
+        worker = FakeWorker({"/photos": (200, {"photos": [{"id": 8, "at": 2, "caption": "her face"}, {"id": 7, "at": 1, "caption": ""}]})})
+        asked = []
+
+        def fetch(method, path, body, timeout):
+            asked.append(path)
+            return 200, b"\xff\xd8\xff" + path.encode()
+
+        with tempfile.TemporaryDirectory() as folder:
+            into = Path(folder) / "new"
+            one = telegram.save_photos(into, id="8", call=worker, fetch=fetch)
+            self.assertEqual([path.name for path in one], ["telegram-8.jpg"])
+            both = telegram.save_photos(into, call=worker, fetch=fetch)
+            self.assertEqual([path.name for path in both], ["telegram-8.jpg", "telegram-7.jpg"])
+            self.assertEqual(asked, ["/photos/file?id=8", "/photos/file?id=7"])
+            with self.assertRaisesRegex(telegram.TelegramError, "No picture 9"):
+                telegram.save_photos(into, id="9", call=worker, fetch=fetch)
+            with self.assertRaisesRegex(telegram.TelegramError, "telegram_refused"):
+                telegram.save_photos(into / "b", call=worker, fetch=lambda *asked: (502, b'{"error": "telegram_refused"}'))
+
     def test_video_goes_as_the_file_itself(self):
         calls = []
 
@@ -751,6 +771,7 @@ async ([source, steps, key]) => {
       get: async (name) => (kept.has(name) ? kept.get(name) : null),
       put: async (name, value) => void kept.set(name, value),
       delete: async (name) => void kept.delete(name),
+      list: async ({ prefix }) => ({ keys: [...kept.keys()].filter((name) => name.startsWith(prefix)).map((name) => ({ name })) }),
     },
   };
   const results = [];
@@ -759,6 +780,10 @@ async ([source, steps, key]) => {
     if (step.env) Object.assign(env, step.env);  // settings of the Worker, as `wrangler secret put` would set them
     const fakeFetch = async (url, init) => {
       const method = url.split("/").pop();
+      if (url.includes("/file/bot")) {
+        sent.push({ url, method });
+        return new Response(new Uint8Array([255, 216, 255, 7]));
+      }
       let body = {};
       if (init.body instanceof FormData) {
         for (const [name, value] of init.body.entries()) {
@@ -777,7 +802,7 @@ async ([source, steps, key]) => {
       if (method === 'sendMediaGroup' && !refused) {
         return Response.json({ok: true, result: body.media.map((_, i) => ({message_id: 501 + i}))});
       }
-      const result = { username: "cairn_status_bot", id: 77, message_id: 500, url: "https://cairn-telegram.example.workers.dev/hook", total_count: step.photos || 0 };
+      const result = { username: "cairn_status_bot", id: 77, message_id: 500, file_path: "photos/file_1.jpg", url: "https://cairn-telegram.example.workers.dev/hook", total_count: step.photos || 0 };
       return new Response(JSON.stringify(refused ? { ok: false, description: step.description || "" } : { ok: true, result }));
     };
     if (step.fix) {
@@ -808,6 +833,10 @@ async ([source, steps, key]) => {
       const view = new DataView(bytes.buffer);
       const shown = await createImageBitmap(new Blob([bytes], { type: "image/png" }));  // a browser can open it
       results.push({ status: response.status, png: { size: bytes.length, head: Array.from(bytes.slice(0, 4)), width: view.getUint32(16), height: view.getUint32(20), opened: [shown.width, shown.height] }, sent });
+      continue;
+    }
+    if ((response.headers.get("Content-Type") || "").startsWith("image/")) {
+      results.push({ status: response.status, type: response.headers.get("Content-Type"), bytes: Array.from(new Uint8Array(await response.arrayBuffer())), sent });
       continue;
     }
     results.push({ status: response.status, body: await response.json(), sent });
@@ -1439,6 +1468,33 @@ class WorkerTest(unittest.TestCase):
         # ids are random: the same steps are run once more with a fixed one
         fixed = self.run_steps([*steps, {"fix": found}, *then(found)])
         return fixed["results"][len(steps) + 1:]
+
+    def test_a_picture_sent_to_the_bot_is_kept_for_the_computers(self):
+        def sent_in(chat, message_id, **content):
+            step = said(chat, "", message_id)
+            del step["body"]["message"]["text"]
+            step["body"]["message"].update(content)
+            return step
+
+        sizes = [{"file_id": "small", "width": 90, "height": 120}, {"file_id": "large", "width": 960, "height": 1280, "file_size": 90000}]
+        look = {"method": "GET", "path": "/photos", "headers": AUTH, "now": LATER}
+        out = self.run_steps([*ABLE, sent_in(42, 60, photo=sizes, caption="for the face"),
+                              sent_in(42, 61, document={"file_id": "doc", "mime_type": "image/png", "file_size": 5}),
+                              sent_in(42, 62, document={"file_id": "pdf", "mime_type": "application/pdf"}), sent_in(666, 63, photo=sizes),
+                              sent_in(42, 64, document={"file_id": "big", "mime_type": "image/png", "file_size": 20000001}),
+                              look, {**look, "headers": {}}, {**look, "path": "/photos/file?id=60", "headers": MAC_AUTH}, {**look, "path": "/photos/file?id=63"}])
+        photo, as_file, pdf, stranger, big, listed, nobody, file, missing = out["results"][len(ABLE):]
+        self.assertIn("Got the picture", photo["sent"][0]["body"]["text"])
+        self.assertIn("Got the picture", as_file["sent"][0]["body"]["text"])
+        self.assertEqual((pdf["sent"], stranger["sent"]), ([], []))
+        self.assertIn("over 20 MB", big["sent"][0]["body"]["text"])
+        self.assertEqual([(entry["id"], entry["caption"]) for entry in listed["body"]["photos"]], [(61, ""), (60, "for the face")])
+        self.assertNotIn("large", json.dumps(listed["body"]))
+        self.assertEqual((nobody["status"], missing["status"]), (403, 404))
+        self.assertEqual((file["status"], file["type"], file["bytes"]), (200, "image/jpeg", [255, 216, 255, 7]))
+        self.assertEqual((file["sent"][0]["method"], file["sent"][0]["body"]), ("getFile", {"file_id": "large"}))
+        gone = self.run_steps([*ABLE, sent_in(42, 60, photo=sizes), {"method": "POST", "path": "/off", "headers": AUTH, "now": LATER}])
+        self.assertEqual([name for name in gone["kept"] if name.startswith("photo:")], [])
 
     def test_a_question_can_name_its_computer_and_says_why_when_one_cannot_take_it(self):
         out = self.run_steps([*ABLE, said(42, "/ask asus: is the app running", 71), said(42, "/do asus restart the app", 72),
