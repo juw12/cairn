@@ -19,6 +19,7 @@
 //   POST /jobs/taken, /jobs/done  (the same)        {id, ok, text}     it started on one; its answer, for the chat
 //   POST /say       (the same)                      {text, quiet}      say one thing in the chat; quiet words of a day share one message
 //   POST /photo     (the same)                      {photo, caption, links}  one picture with words under it, and buttons that open a page (a map)
+//   POST /video     (the same)                      the MP4 itself; ?caption&width&height&duration  one video, playable in the chat
 //   POST /pilot-album (the same)                    {caption, photos}  three PNGs to the paired chat, once per WIB day
 //   POST /ask       (the same)                      {id, text, choices}  ask the chat a question, a button for each choice
 //   GET  /asks      (the same)                                         the open questions, and the button pressed on each
@@ -2030,6 +2031,27 @@ async function photoIt(request, env, fetchImpl, now) {
   return sent.ok ? json({ ok: true }) : json({ error: "telegram_refused" }, 502);
 }
 
+// One MP4 with words under it. The body is the file itself, not JSON: base64 of 20 MB would not fit in the
+// Worker's memory next to the form that goes to Telegram.
+const VIDEO_BYTES = 20000000;
+async function videoIt(request, env, fetchImpl, now) {
+  const invalid = () => json({ error: "bad_video" }, 400);
+  if (Number(request.headers.get("content-length")) > VIDEO_BYTES) return invalid();
+  const asked = new URL(request.url).searchParams;
+  const caption = (asked.get("caption") || "").trim();
+  if (!caption || caption.length > CAPTION) return invalid();
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.length < 12 || bytes.length > VIDEO_BYTES || String.fromCharCode(...bytes.slice(4, 8)) !== "ftyp") return invalid();
+  const whole = (name) => (/^[1-9]\d{0,4}$/.test(asked.get(name) || "") ? Number(asked.get(name)) : undefined);
+  const to = await paired(env);
+  if (!to) return json({ error: "not_paired" }, 409);
+  if (!(await mayTalk(env, now))) return json({ error: "too_many_today" }, 429);
+  const sent = await telegramForm(fetchImpl, to.bot.token, "sendVideo", {
+    chat_id: String(to.chat.id), caption, supports_streaming: true, width: whole("width"), height: whole("height"), duration: whole("duration"),
+  }, { field: "video", name: "video.mp4", type: "video/mp4", bytes });
+  return sent.ok ? json({ ok: true, message: sent.result?.message_id }) : json({ error: "telegram_refused" }, 502);
+}
+
 async function sayIt(request, env, fetchImpl, now) {
   const input = await request.json().catch(() => ({}));
   const text = typeof input.text === "string" ? input.text.trim() : "";
@@ -2434,6 +2456,7 @@ export async function handle(request, env, fetchImpl = fetch, now = Date.now(), 
   if (route === "POST /jobs/done") return jobMove(request, env, who, fetchImpl, now, true);
   if (route === "POST /say") return sayIt(request, env, fetchImpl, now);
   if (route === "POST /photo") return photoIt(request, env, fetchImpl, now);
+  if (route === "POST /video") return videoIt(request, env, fetchImpl, now);
   if (route === "POST /pilot-album") return pilotAlbum(request, env, fetchImpl, now);
   if (route === "POST /ask") return askIt(request, env, who, fetchImpl, now);
   if (route === "GET /asks") return asksFor(env, now);

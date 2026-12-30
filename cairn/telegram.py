@@ -699,17 +699,17 @@ def _routes() -> list:
     return routes
 
 
-def _call(method: str, path: str, body: dict | None = None, timeout: float = 20) -> tuple[int, dict]:
+def _call(method: str, path: str, body: dict | bytes | None = None, timeout: float = 20) -> tuple[int, dict]:
     config = load_config()
     if not config:
         raise TelegramError("No Worker is set up yet: see `cairn telegram --help`.")
     request = urllib.request.Request(
         config["worker"] + path,
-        data=None if body is None else json.dumps(body).encode("utf-8"),
+        data=body if body is None or isinstance(body, bytes) else json.dumps(body).encode("utf-8"),
         method=method,
     )
     request.add_header("Authorization", "Bearer " + relay.open_token(config["key"]))
-    request.add_header("Content-Type", "application/json")
+    request.add_header("Content-Type", "video/mp4" if isinstance(body, bytes) else "application/json")
     request.add_header("User-Agent", "cairn-telegram")
     last_error: Exception | None = None
     for opener in _routes():
@@ -1145,6 +1145,31 @@ def photo(picture: bytes, caption: str, links: list[str] | None = None, call=Non
     if len(buttons) > 8:
         raise TelegramError("A picture has at most 8 links.")
     _talk("POST", "/photo", {"photo": base64.b64encode(picture).decode("ascii"), "caption": words, "links": buttons}, call)
+    return words
+
+
+VIDEO_BYTES = 20_000_000
+
+
+def video(film: bytes, caption: str, size: str = "", seconds: int = 0, call=None) -> str:
+    """Send one MP4 with words under it. `size` ("1080x1920") lets Telegram show an upright film upright.
+    -> the words as they were sent."""
+    words = _cut(hidden(str(caption or "").strip()), PHOTO_CHARS)
+    if not words:
+        raise TelegramError("A video needs words under it.")
+    if film[4:8] != b"ftyp":
+        raise TelegramError("The video has to be an MP4.")
+    if len(film) > VIDEO_BYTES:
+        raise TelegramError(f"The video is too big: {VIDEO_BYTES // 1_000_000} MB at most.")
+    asked = {"caption": words}
+    if size:
+        if not re.match(r"[1-9]\d{0,4}x[1-9]\d{0,4}$", size):
+            raise TelegramError('The size is written "1080x1920".')
+        asked["width"], asked["height"] = size.split("x")
+    if seconds > 0:
+        asked["duration"] = str(int(seconds))
+    path = "/video?" + urllib.parse.urlencode(asked)
+    _talk("POST", path, film, call or (lambda method, where, body: _call(method, where, body, timeout=300)))
     return words
 
 
